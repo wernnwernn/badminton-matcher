@@ -654,12 +654,11 @@ export function assignNextMatchToCourt(
 
 /**
  * Finishes the current game on a specific court, updates stats & history,
- * and optionally auto-assigns the next conflict-free match immediately.
+ * clears the court, and preserves the announced queue (Sticky Queue).
  */
 export function finishCourtGame(
   state: SessionState,
-  courtId: string,
-  autoAssignNext = true
+  courtId: string
 ): SessionState {
   const court = state.courts.find((c) => c.id === courtId);
   if (!court || !court.currentMatch) return state;
@@ -710,13 +709,42 @@ export function finishCourtGame(
     roundCounter: nextRound,
   };
 
-  if (autoAssignNext) {
-    return assignNextMatchToCourt(afterFinish, courtId);
+  // Sticky Queue: preserve already-announced valid queued matches in order
+  // so matches waiting for players from this court become ready instead of being recalculated away.
+  const playersMap = new Map(updatedPlayers.map((p) => [p.id, p]));
+  const preserved = afterFinish.queue.filter((m) =>
+    isMatchValid(m, playersMap, afterFinish.fixedPairs)
+  );
+  const targetSize = Math.max(4, afterFinish.courts.length + 2);
+
+  if (preserved.length >= targetSize) {
+    return {
+      ...afterFinish,
+      queue: preserved,
+    };
+  }
+
+  const matchKey = (m: Match) => {
+    const tA = [...m.teamA].sort().join(',');
+    const tB = [...m.teamB].sort().join(',');
+    return `${m.mode}:${tA < tB ? `${tA}|${tB}` : `${tB}|${tA}`}`;
+  };
+
+  const generated = recalculateQueue(afterFinish, targetSize);
+  const seenKeys = new Set(preserved.map(matchKey));
+  const merged = [...preserved];
+  for (const gm of generated) {
+    if (merged.length >= targetSize) break;
+    const key = matchKey(gm);
+    if (!seenKeys.has(key)) {
+      seenKeys.add(key);
+      merged.push(gm);
+    }
   }
 
   return {
     ...afterFinish,
-    queue: recalculateQueue(afterFinish),
+    queue: merged,
   };
 }
 

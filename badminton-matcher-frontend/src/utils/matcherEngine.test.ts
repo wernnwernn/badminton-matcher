@@ -3,8 +3,10 @@ import {
   assignNextMatchToCourt,
   buildBestMatch,
   finishCourtGame,
+  getBusyPlayerIds,
   getMatchPlayerIds,
   getUniqueCourtName,
+  isMatchConflictFree,
   recalculateQueue,
 } from './matcherEngine';
 import { Court, FixedPair, Match, Player, SessionState, SkillLevel } from '../types/badminton';
@@ -111,7 +113,8 @@ describe('Badminton Matching Engine', () => {
       ],
     });
 
-    const next = finishCourtGame(state, 'c1', true);
+    const finished = finishCourtGame(state, 'c1');
+    const next = assignNextMatchToCourt(finished, 'c1');
     const newMatch = next.courts[0].currentMatch!;
     expect(newMatch).not.toBeNull();
 
@@ -257,5 +260,101 @@ describe('Badminton Matching Engine', () => {
     });
     expect(getUniqueCourtName('คอร์ท 1', courts)).toBe('คอร์ท 1 (3)');
     expect(getUniqueCourtName('คอร์ท 2', courts)).toBe('คอร์ท 2');
+  });
+
+  it('preserves announced queue (Sticky Queue) on finishCourtGame so waiting match becomes ready and plays next', () => {
+    const players = [
+      makePlayer('A', 3, { gamesPlayed: 2, consecutiveGames: 1 }),
+      makePlayer('B', 3, { gamesPlayed: 2, consecutiveGames: 1 }),
+      makePlayer('C', 3, { gamesPlayed: 2, consecutiveGames: 1 }),
+      makePlayer('D', 3, { gamesPlayed: 2, consecutiveGames: 1 }),
+      makePlayer('E', 3, { gamesPlayed: 0, consecutiveWaits: 2 }),
+      makePlayer('F', 3, { gamesPlayed: 0, consecutiveWaits: 2 }),
+      makePlayer('G', 3, { gamesPlayed: 0, consecutiveWaits: 2 }),
+      makePlayer('H', 3, { gamesPlayed: 0, consecutiveWaits: 2 }),
+    ];
+
+    const courts: Court[] = [
+      {
+        id: 'c1',
+        name: 'คอร์ท 1',
+        mode: 'doubles',
+        currentMatch: {
+          id: 'active1',
+          mode: 'doubles',
+          teamA: ['A', 'B'],
+          teamB: ['C', 'D'],
+          skillDiff: 0,
+        },
+      },
+    ];
+
+    // Queue #1 is waiting for Player A from Court 1.
+    // Even though E, F, G, H have fewer games played (and A will have 3 gamesPlayed after finishing),
+    // Sticky Queue must keep q1..q4 intact instead of recalculating the board.
+    const q1: Match = { id: 'q1', mode: 'doubles', teamA: ['A', 'E'], teamB: ['F', 'G'], skillDiff: 0 };
+    const q2: Match = { id: 'q2', mode: 'doubles', teamA: ['B', 'H'], teamB: ['C', 'D'], skillDiff: 0 };
+    const q3: Match = { id: 'q3', mode: 'doubles', teamA: ['E', 'F'], teamB: ['G', 'H'], skillDiff: 0 };
+    const q4: Match = { id: 'q4', mode: 'doubles', teamA: ['A', 'C'], teamB: ['B', 'D'], skillDiff: 0 };
+
+    const state = makeState({
+      players,
+      courts,
+      queue: [q1, q2, q3, q4],
+    });
+
+    const afterFinish = finishCourtGame(state, 'c1');
+
+    // Court 1 is now empty
+    expect(afterFinish.courts[0].currentMatch).toBeNull();
+    // Exact announced queue is preserved in order
+    expect(afterFinish.queue.map((m) => m.id)).toEqual(['q1', 'q2', 'q3', 'q4']);
+    // q1 (which was waiting for A on Court 1) is now conflict-free / ready
+    const busyAfterFinish = getBusyPlayerIds(afterFinish.courts);
+    expect(isMatchConflictFree(afterFinish.queue[0], busyAfterFinish)).toBe(true);
+
+    // Assigning next match to Court 1 picks q1 as originally scheduled
+    const afterAssign = assignNextMatchToCourt(afterFinish, 'c1');
+    expect(afterAssign.courts[0].currentMatch?.id).toBe('q1');
+  });
+
+  it('preserves valid existing matches and tops up queue when finishCourtGame has fewer than target matches', () => {
+    const players = [
+      makePlayer('A', 3),
+      makePlayer('B', 3),
+      makePlayer('C', 3),
+      makePlayer('D', 3),
+      makePlayer('E', 3),
+      makePlayer('F', 3),
+      makePlayer('G', 3),
+      makePlayer('H', 3),
+    ];
+
+    const courts: Court[] = [
+      {
+        id: 'c1',
+        name: 'คอร์ท 1',
+        mode: 'doubles',
+        currentMatch: {
+          id: 'active1',
+          mode: 'doubles',
+          teamA: ['A', 'B'],
+          teamB: ['C', 'D'],
+          skillDiff: 0,
+        },
+      },
+    ];
+
+    const q1: Match = { id: 'q1', mode: 'doubles', teamA: ['A', 'E'], teamB: ['F', 'G'], skillDiff: 0 };
+    const state = makeState({
+      players,
+      courts,
+      queue: [q1],
+    });
+
+    const afterFinish = finishCourtGame(state, 'c1');
+
+    expect(afterFinish.queue[0]?.id).toBe('q1');
+    expect(afterFinish.queue.length).toBeGreaterThanOrEqual(4);
   });
 });

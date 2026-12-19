@@ -148,8 +148,8 @@ export function useBadmintonSession({
   };
 
   const finishGame = (courtId: string) => {
-    setState((prev) => finishCourtGame(prev, courtId, false));
-    showToast('จบเกมและพักคอร์ทเรียบร้อย');
+    setState((prev) => finishCourtGame(prev, courtId));
+    showToast('จบเกมเรียบร้อย');
   };
 
   const recalculate = () => {

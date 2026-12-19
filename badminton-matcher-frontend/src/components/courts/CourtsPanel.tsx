@@ -191,7 +191,7 @@ export function CourtsPanel({
                         className="w-full h-9 rounded-lg border border-[#1C1917] text-xs font-semibold text-[#1C1917] inline-flex items-center justify-center gap-1.5 hover:bg-[#1C1917] hover:text-[#F5F5F0] transition cursor-pointer"
                       >
                         <Square className="w-3 h-3" />
-                        จบเกม (พักคอร์ท)
+                        จบเกม
                       </button>
                     )}
                   </>
