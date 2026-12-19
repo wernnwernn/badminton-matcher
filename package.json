@@ -1,0 +1,17 @@
+{
+  "name": "badminton-matcher",
+  "version": "1.0.0",
+  "private": true,
+  "scripts": {
+    "install:all": "npm --prefix badminton-matcher-backend install && npm --prefix badminton-matcher-frontend install",
+    "dev": "concurrently -n BACKEND,FRONTEND -c cyan,green \"npm --prefix badminton-matcher-backend run dev\" \"npm --prefix badminton-matcher-frontend run dev\"",
+    "dev:backend": "npm --prefix badminton-matcher-backend run dev",
+    "dev:frontend": "npm --prefix badminton-matcher-frontend run dev",
+    "build": "npm --prefix badminton-matcher-backend run build && npm --prefix badminton-matcher-frontend run build",
+    "start": "npm --prefix badminton-matcher-backend start",
+    "test": "npm --prefix badminton-matcher-frontend run test"
+  },
+  "devDependencies": {
+    "concurrently": "^9.1.2"
+  }
+}
