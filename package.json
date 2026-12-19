@@ -8,7 +8,7 @@
     "dev": "concurrently -n BACKEND,FRONTEND -c cyan,green \"npm --prefix badminton-matcher-backend run dev\" \"npm --prefix badminton-matcher-frontend run dev\"",
     "dev:backend": "npm --prefix badminton-matcher-backend run dev",
     "dev:frontend": "npm --prefix badminton-matcher-frontend run dev",
-    "build": "npm --prefix badminton-matcher-backend install && npm --prefix badminton-matcher-frontend install && npm --prefix badminton-matcher-backend run build && npm --prefix badminton-matcher-frontend run build",
+    "build": "npm --prefix badminton-matcher-backend install --include=dev && npm --prefix badminton-matcher-frontend install --include=dev && npm --prefix badminton-matcher-backend run build && npm --prefix badminton-matcher-frontend run build",
     "start": "node badminton-matcher-backend/dist/server.js",
     "test": "npm --prefix badminton-matcher-frontend run test"
   },
