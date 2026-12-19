@@ -78,7 +78,7 @@ export function HostPage({
     setConfirmConfig({
       title: `ปิดห้อง ${roomId} ทันที?`,
       description:
-        'ข้อมูลทั้งหมดในห้องจะถูกลบถาวร และลูกก๊วนที่เปิดลิงก์อยู่จะดูต่อไม่ได้',
+        'ข้อมูลทั้งหมดในห้องจะถูกลบถาวร และสมาชิกก๊วนที่เปิดลิงก์อยู่จะดูต่อไม่ได้',
       confirmLabel: 'ปิดห้อง',
       onConfirm: actions.closeCurrentRoom,
     });

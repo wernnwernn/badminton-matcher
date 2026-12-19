@@ -51,8 +51,8 @@ export function WelcomePage({ onNavigate }: WelcomePageProps) {
             Matcher.
           </h1>
           <p className="text-sm sm:text-base text-[#57534E] mt-5 max-w-md leading-relaxed">
-            ระบบจัดคิวก๊วนแบดมินตันที่ยุติธรรม สมดุลระดับมือ รองรับการ Fix คู่
-            และซ่อนระดับมือไว้เฉพาะหัวหน้าห้อง
+            ระบบจัดคิวก๊วนแบดมินตันที่ยุติธรรม เพื่อความสนุกสูงสุดของทุกคนในก๊วน 
+            ไม่ต้องรอคิวเอง ไม่ต้องกังวลเรื่องการนับคะแนน
           </p>
         </header>
 
@@ -156,7 +156,7 @@ export function WelcomePage({ onNavigate }: WelcomePageProps) {
                 เข้าดูห้อง
               </h2>
               <p className="text-xs text-[#78716C] mt-2 leading-relaxed">
-                สำหรับลูกก๊วน กรอกรหัสห้อง 6 หลักเพื่อดูคิวสด
+                สำหรับสมาชิกก๊วน กรอกรหัสห้อง 6 หลักเพื่อดูคิวสด
               </p>
             </div>
 
