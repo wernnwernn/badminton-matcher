@@ -124,8 +124,11 @@ export function computePlayerPriority(player: Player, minGamesPlayed: number): n
     (player.consecutiveWaits >= 2 ? (player.consecutiveWaits - 1) * 65 : 0);
 
   const fatiguePenalty =
-    player.consecutiveGames * 55 +
-    (player.consecutiveGames >= 2 ? (player.consecutiveGames - 1) * 130 : 0);
+    player.consecutiveGames === 0
+      ? 0
+      : player.consecutiveGames === 1
+      ? 25
+      : 25 + (player.consecutiveGames - 1) * 240;
 
   const recencyScore = -player.lastPlayedAt * 2;
 
@@ -248,9 +251,9 @@ function scoreDoublesSplit(
     }
   }
   if (maxLastMatchOverlap >= 4) {
-    repeatPenalty += 260;
+    repeatPenalty += 420;
   } else if (maxLastMatchOverlap === 3) {
-    repeatPenalty += 140;
+    repeatPenalty += 220;
   }
 
   return {

@@ -445,6 +445,54 @@ describe('Badminton Matching Engine', () => {
     expect(fromCourt7).toBe(2);
   });
 
+  it('in 13-player 2-court scenario, pairs fresh player M with a mixed group (<=2 from A-D) instead of 3 from A-D', () => {
+    const players = [
+      makePlayer('M', 3, { gamesPlayed: 0, consecutiveGames: 0, consecutiveWaits: 2, lastPlayedAt: 0 }),
+      makePlayer('A', 3, { gamesPlayed: 1, consecutiveGames: 0, consecutiveWaits: 1, lastPlayedAt: 1 }),
+      makePlayer('B', 3, { gamesPlayed: 1, consecutiveGames: 0, consecutiveWaits: 1, lastPlayedAt: 1 }),
+      makePlayer('C', 3, { gamesPlayed: 1, consecutiveGames: 0, consecutiveWaits: 1, lastPlayedAt: 1 }),
+      makePlayer('D', 3, { gamesPlayed: 1, consecutiveGames: 0, consecutiveWaits: 1, lastPlayedAt: 1 }),
+      makePlayer('E', 3, { gamesPlayed: 1, consecutiveGames: 1, consecutiveWaits: 0, lastPlayedAt: 2 }),
+      makePlayer('F', 3, { gamesPlayed: 1, consecutiveGames: 1, consecutiveWaits: 0, lastPlayedAt: 2 }),
+      makePlayer('G', 3, { gamesPlayed: 1, consecutiveGames: 1, consecutiveWaits: 0, lastPlayedAt: 2 }),
+      makePlayer('H', 3, { gamesPlayed: 1, consecutiveGames: 1, consecutiveWaits: 0, lastPlayedAt: 2 }),
+      makePlayer('I', 3, { gamesPlayed: 0, consecutiveGames: 0, consecutiveWaits: 0, lastPlayedAt: 0 }),
+      makePlayer('J', 3, { gamesPlayed: 0, consecutiveGames: 0, consecutiveWaits: 0, lastPlayedAt: 0 }),
+      makePlayer('K', 3, { gamesPlayed: 0, consecutiveGames: 0, consecutiveWaits: 0, lastPlayedAt: 0 }),
+      makePlayer('L', 3, { gamesPlayed: 0, consecutiveGames: 0, consecutiveWaits: 0, lastPlayedAt: 0 }),
+    ];
+
+    const state = makeState({
+      players,
+      courts: [
+        {
+          id: 'c8',
+          name: 'คอร์ท 8',
+          mode: 'doubles',
+          currentMatch: { id: 'g2_c8', mode: 'doubles', teamA: ['I', 'J'], teamB: ['K', 'L'], skillDiff: 0 },
+        },
+        { id: 'c7', name: 'คอร์ท 7', mode: 'doubles', currentMatch: null },
+      ],
+      history: [
+        { id: 'h1', courtName: 'คอร์ท 8', mode: 'doubles', teamA: ['A', 'B'], teamB: ['C', 'D'], finishedAt: 1000 },
+        { id: 'h2', courtName: 'คอร์ท 7', mode: 'doubles', teamA: ['E', 'F'], teamB: ['G', 'H'], finishedAt: 2000 },
+      ],
+      roundCounter: 2,
+    });
+
+    const queue = recalculateQueue(state, 2);
+    expect(queue.length).toBeGreaterThanOrEqual(1);
+
+    const nextIds = getMatchPlayerIds(queue[0]);
+    expect(nextIds).toContain('M');
+    const fromAD = nextIds.filter((id) => ['A', 'B', 'C', 'D'].includes(id)).length;
+    const fromEH = nextIds.filter((id) => ['E', 'F', 'G', 'H'].includes(id)).length;
+
+    // Must NOT pick 3 from A-D; must mix (<=2 from A-D and >=1 from E-H)
+    expect(fromAD).toBeLessThanOrEqual(2);
+    expect(fromEH).toBeGreaterThanOrEqual(1);
+  });
+
   it('does not hoist Phase 2 lookahead matches ahead of free players who have not played yet (13 players, 2 courts)', () => {
     const players = Array.from({ length: 13 }, (_, i) => makePlayer(`P${i + 1}`, 3));
     let state = makeState({
