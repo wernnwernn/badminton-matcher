@@ -1,3 +1,4 @@
+import { useEffect } from 'react';
 import { AlertTriangle } from 'lucide-react';
 
 export interface ConfirmDialogConfig {
@@ -14,6 +15,15 @@ interface ConfirmDialogProps {
 }
 
 export function ConfirmDialog({ config, onClose }: ConfirmDialogProps) {
+  useEffect(() => {
+    if (!config) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [config, onClose]);
+
   if (!config) return null;
 
   return (

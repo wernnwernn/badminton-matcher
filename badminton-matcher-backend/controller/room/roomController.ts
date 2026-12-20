@@ -3,12 +3,15 @@ import { appConfig } from '../../config/config.ts';
 import { ROOM_ERRORS } from '../../constants/roomConstants.ts';
 import {
   RoomLimitError,
+  addRoomListener,
   checkCreateRateLimit,
   closeRoom,
   createOrRecoverRoom,
   getActiveRoomCount,
+  getRoomListenerCount,
   getSystemOverview,
   getValidRoom,
+  removeRoomListener,
   sanitizeStateForViewer,
   updateRoomState,
 } from '../../services/room/roomService.ts';
@@ -33,7 +36,7 @@ router.get('/system', (_req: Request, res: Response) => {
 // Create a room (rate-limited per IP)
 router.post('/rooms', (req: Request, res: Response) => {
   const { state, roomId: requestedId, hostToken: requestedToken } = req.body ?? {};
-  if (!state || typeof state !== 'object') {
+  if (!state || typeof state !== 'object' || Array.isArray(state)) {
     res.status(400).json({ error: ROOM_ERRORS.MISSING_STATE });
     return;
   }
@@ -78,6 +81,8 @@ router.get('/rooms/:roomId', (req: Request, res: Response) => {
 
   const isHost = isValidToken(req.header('x-host-token'), room.hostToken);
 
+  res.setHeader('Cache-Control', 'no-store');
+  res.setHeader('Vary', 'x-host-token');
   res.json({
     roomId: room.roomId,
     isHost,
@@ -101,7 +106,7 @@ router.put('/rooms/:roomId', (req: Request, res: Response) => {
   }
 
   const { state } = req.body ?? {};
-  if (!state || typeof state !== 'object') {
+  if (!state || typeof state !== 'object' || Array.isArray(state)) {
     res.status(400).json({ error: ROOM_ERRORS.MISSING_STATE });
     return;
   }
@@ -130,7 +135,7 @@ router.delete('/rooms/:roomId', (req: Request, res: Response) => {
   res.json({ ok: true, roomId: room.roomId });
 });
 
-// SSE live stream for viewers (capped per room)
+// SSE live stream for viewers & co-hosts (capped per room for viewers)
 router.get('/rooms/:roomId/stream', (req: Request, res: Response) => {
   const room = getValidRoom(String(req.params.roomId));
   if (!room) {
@@ -138,41 +143,74 @@ router.get('/rooms/:roomId/stream', (req: Request, res: Response) => {
     return;
   }
 
-  if (room.listeners.size >= appConfig.maxViewersPerRoom) {
+  const queryToken = typeof req.query.token === 'string' ? req.query.token : undefined;
+  const isHost = isValidToken(queryToken || req.header('x-host-token'), room.hostToken);
+
+  if (!isHost && getRoomListenerCount(room.roomId) >= appConfig.maxViewersPerRoom) {
     res
       .status(429)
       .json({ error: ROOM_ERRORS.MAX_VIEWERS_REACHED(appConfig.maxViewersPerRoom) });
     return;
   }
 
-  res.setHeader('Content-Type', 'text/event-stream');
-  res.setHeader('Cache-Control', 'no-cache');
+  res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
+  res.setHeader('Cache-Control', 'no-cache, no-transform');
   res.setHeader('Connection', 'keep-alive');
+  res.setHeader('X-Accel-Buffering', 'no');
   res.flushHeaders?.();
 
-  room.listeners.add(res);
+  let cleanedUp = false;
+  let heartbeat: NodeJS.Timeout | null = null;
+
+  const cleanup = () => {
+    if (cleanedUp) return;
+    cleanedUp = true;
+    if (heartbeat) {
+      clearInterval(heartbeat);
+      heartbeat = null;
+    }
+    removeRoomListener(room.roomId, listener);
+  };
+
+  const listener = { res, isHost, cleanup };
+  addRoomListener(room.roomId, listener);
+
+  req.on('close', cleanup);
+  res.on('close', cleanup);
+  res.on('error', cleanup);
 
   const initialPayload = JSON.stringify({
     roomId: room.roomId,
-    state: sanitizeStateForViewer(room.state),
+    isHost,
+    state: isHost ? room.state : sanitizeStateForViewer(room.state),
     updatedAt: room.updatedAt,
     expiresAt: room.expiresAt,
   });
-  res.write(`event: state\ndata: ${initialPayload}\n\n`);
 
-  const heartbeat = setInterval(() => {
+  try {
+    if (!res.writableEnded && !res.destroyed) {
+      res.write(`event: state\ndata: ${initialPayload}\n\n`);
+    } else {
+      cleanup();
+      return;
+    }
+  } catch {
+    cleanup();
+    return;
+  }
+
+  heartbeat = setInterval(() => {
+    if (res.writableEnded || res.destroyed) {
+      cleanup();
+      return;
+    }
     try {
       res.write(': heartbeat\n\n');
     } catch {
-      clearInterval(heartbeat);
-      room.listeners.delete(res);
+      cleanup();
     }
   }, appConfig.sseHeartbeatMs);
-
-  req.on('close', () => {
-    clearInterval(heartbeat);
-    room.listeners.delete(res);
-  });
+  heartbeat.unref();
 });
 
 export default router;

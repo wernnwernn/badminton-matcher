@@ -1,7 +1,8 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Check, Copy, X } from 'lucide-react';
 import { SessionState } from '../../types/badminton';
 import { formatFullReport } from '../../utils/formatters';
+import { copyTextToClipboard } from '../../utils/browser';
 
 interface ReportModalProps {
   state: SessionState;
@@ -11,13 +12,34 @@ interface ReportModalProps {
 
 export function ReportModal({ state, onClose, onCopied }: ReportModalProps) {
   const [copied, setCopied] = useState(false);
+  const [copyError, setCopyError] = useState(false);
+  const copiedTimerRef = useRef<number | null>(null);
   const reportText = formatFullReport(state);
 
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      if (copiedTimerRef.current) {
+        window.clearTimeout(copiedTimerRef.current);
+      }
+    };
+  }, [onClose]);
+
   const handleCopy = async () => {
-    await navigator.clipboard.writeText(reportText).catch(() => {});
+    const ok = await copyTextToClipboard(reportText);
+    if (!ok) {
+      setCopyError(true);
+      return;
+    }
+    setCopyError(false);
     setCopied(true);
     onCopied();
-    window.setTimeout(() => setCopied(false), 1800);
+    if (copiedTimerRef.current) window.clearTimeout(copiedTimerRef.current);
+    copiedTimerRef.current = window.setTimeout(() => setCopied(false), 1800);
   };
 
   return (
@@ -26,7 +48,7 @@ export function ReportModal({ state, onClose, onCopied }: ReportModalProps) {
       onClick={onClose}
     >
       <div
-        className="w-full sm:max-w-xl max-h-[90vh] flex flex-col bg-[#F5F5F0] border-t sm:border border-[#1C1917] overflow-hidden"
+        className="w-full sm:max-w-xl max-h-[90dvh] flex flex-col bg-[#F5F5F0] border-t sm:border border-[#1C1917] overflow-hidden"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-center justify-between border-b border-[#D6D3D1] px-6 py-4">
@@ -48,8 +70,13 @@ export function ReportModal({ state, onClose, onCopied }: ReportModalProps) {
           </button>
         </div>
 
-        <div className="px-6 py-5 flex-1 overflow-y-auto">
-          <pre className="whitespace-pre-wrap break-words border-l-2 border-[#D6D3D1] pl-4 text-xs sm:text-sm font-sans text-[#1C1917] leading-relaxed">
+        <div className="px-6 py-5 flex-1 overflow-y-auto overscroll-contain space-y-3">
+          {copyError && (
+            <p className="text-xs font-medium text-[#C2410C] border-l-2 border-[#C2410C] pl-3 py-1">
+              คัดลอกอัตโนมัติไม่สำเร็จ กรุณากดค้างเพื่อเลือกข้อความด้านล่างแล้วคัดลอกเอง
+            </p>
+          )}
+          <pre className="whitespace-pre-wrap break-words border-l-2 border-[#D6D3D1] pl-4 text-xs sm:text-sm font-sans text-[#1C1917] leading-relaxed select-text">
             {reportText}
           </pre>
         </div>

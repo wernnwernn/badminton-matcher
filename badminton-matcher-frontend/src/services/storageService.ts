@@ -29,7 +29,11 @@ function readAllHostRooms(): Record<string, StoredHostRoom> {
     }
     return cleaned;
   } catch {
-    localStorage.removeItem(STORAGE_KEYS.HOST_TOKENS);
+    try {
+      localStorage.removeItem(STORAGE_KEYS.HOST_TOKENS);
+    } catch {
+      // ignore storage errors in restricted environments
+    }
     return {};
   }
 }

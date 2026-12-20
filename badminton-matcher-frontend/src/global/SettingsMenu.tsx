@@ -1,4 +1,5 @@
-import { FileText, Power, RotateCcw, Share2, X } from 'lucide-react';
+import { useEffect } from 'react';
+import { FileText, KeyRound, Power, RotateCcw, Share2, X } from 'lucide-react';
 import { formatExpiry } from '../utils/formatters';
 
 interface SettingsMenuProps {
@@ -7,6 +8,7 @@ interface SettingsMenuProps {
   expiresAt: number;
   onChangeSessionName: (name: string) => void;
   onShareLink: () => void;
+  onShareEditLink: () => void;
   onOpenReport: () => void;
   onResetSession: () => void;
   onCloseRoom: () => void;
@@ -19,18 +21,27 @@ export function SettingsMenu({
   expiresAt,
   onChangeSessionName,
   onShareLink,
+  onShareEditLink,
   onOpenReport,
   onResetSession,
   onCloseRoom,
   onCloseMenu,
 }: SettingsMenuProps) {
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onCloseMenu();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [onCloseMenu]);
+
   return (
     <div
       className="fixed inset-0 z-50 flex items-end sm:items-start sm:justify-end bg-[#1C1917]/35"
       onClick={onCloseMenu}
     >
       <div
-        className="w-full sm:w-96 sm:mt-16 sm:mr-6 bg-[#F5F5F0] border-t sm:border border-[#1C1917] max-h-[88vh] overflow-y-auto"
+        className="w-full sm:w-96 sm:mt-16 sm:mr-6 bg-[#F5F5F0] border-t sm:border border-[#1C1917] max-h-[88dvh] overflow-y-auto overscroll-contain pb-[env(safe-area-inset-bottom)]"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}
@@ -81,13 +92,37 @@ export function SettingsMenu({
           >
             <div>
               <div className="text-sm font-semibold text-[#1C1917]">
-                แชร์ลิงก์ให้ลูกก๊วน
+                แชร์ลิงก์ดูคิว (View Only)
               </div>
               <div className="text-xs text-[#78716C] mt-0.5">
-                คัดลอก URL ห้อง {roomId} สำหรับดูคิวสด (ไม่เห็นระดับมือ)
+                สำหรับลูกก๊วน — ดูคิวสดอย่างเดียว ไม่เห็นระดับมือ
               </div>
             </div>
             <Share2 className="w-4 h-4 shrink-0 text-[#57534E]" />
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              onShareEditLink();
+              onCloseMenu();
+            }}
+            className="w-full min-h-[56px] px-6 py-4 flex items-center justify-between text-left hover:text-[#C2410C] transition cursor-pointer"
+          >
+            <div>
+              <div className="flex items-center gap-1.5">
+                <span className="text-sm font-semibold text-[#1C1917]">
+                  แชร์ลิงก์จัดการห้อง (Edit View)
+                </span>
+                <span className="rounded bg-[#C2410C]/10 px-1.5 py-0.5 text-[10px] font-semibold text-[#C2410C]">
+                  Co-Host
+                </span>
+              </div>
+              <div className="text-xs text-[#78716C] mt-0.5">
+                สำหรับหัวหน้าก๊วนร่วม — ช่วยจัดคอร์ทและแก้ไขห้องพร้อมกันได้
+              </div>
+            </div>
+            <KeyRound className="w-4 h-4 shrink-0 text-[#C2410C]" />
           </button>
 
           <button

@@ -1,7 +1,8 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { History, Link2, Settings, Trophy, Users } from 'lucide-react';
 import { useBadmintonSession } from '../hooks/useBadmintonSession';
-import { SessionState } from '../types/badminton';
+import { Match, SessionState } from '../types/badminton';
+import { peekNextMatchForCourt } from '../utils/matcherEngine';
 import { CourtsPanel } from '../components/courts/CourtsPanel';
 import { QueuePanel } from '../components/queue/QueuePanel';
 import { PlayersPanel } from '../components/players/PlayersPanel';
@@ -11,6 +12,7 @@ import { ReportModal } from '../components/report/ReportModal';
 import { SettingsMenu } from '../global/SettingsMenu';
 import { ConfirmDialog, ConfirmDialogConfig } from '../global/ConfirmDialog';
 import { Toast } from '../global/Toast';
+import { lockBodyScroll } from '../utils/browser';
 
 type TabKey = 'courts' | 'players' | 'fixed' | 'history';
 
@@ -18,6 +20,7 @@ interface HostPageProps {
   roomId: string;
   hostToken: string;
   initialState: SessionState;
+  initialUpdatedAt: number;
   initialExpiresAt: number;
   onRoomClosed: () => void;
 }
@@ -26,6 +29,7 @@ export function HostPage({
   roomId,
   hostToken,
   initialState,
+  initialUpdatedAt,
   initialExpiresAt,
   onRoomClosed,
 }: HostPageProps) {
@@ -34,6 +38,7 @@ export function HostPage({
       roomId,
       hostToken,
       initialState,
+      initialUpdatedAt,
       initialExpiresAt,
       onRoomClosed,
     });
@@ -43,6 +48,65 @@ export function HostPage({
   const [confirmConfig, setConfirmConfig] = useState<ConfirmDialogConfig | null>(
     null
   );
+
+  // Reset scroll to top when switching tabs on mobile
+  const handleSelectTab = (tab: TabKey) => {
+    setActiveTab(tab);
+    window.scrollTo(0, 0);
+  };
+
+  // Lock background scroll while any overlay/dialog is open (prevents iOS Safari scroll bleed)
+  useEffect(() => {
+    const hasOverlay = showSettings || showReport || Boolean(confirmConfig);
+    if (!hasOverlay) return;
+    return lockBodyScroll();
+  }, [showSettings, showReport, confirmConfig]);
+
+  const formatMatchLabel = (match: Match) => {
+    const playerMap = new Map(state.players.map((p) => [p.id, p.name]));
+    const teamA = match.teamA.map((id) => playerMap.get(id) ?? '?').join(' + ');
+    const teamB = match.teamB.map((id) => playerMap.get(id) ?? '?').join(' + ');
+    return `${teamA} vs ${teamB}`;
+  };
+
+  const requestFinishGame = (courtId: string) => {
+    const court = state.courts.find((c) => c.id === courtId);
+    if (!court || !court.currentMatch) return;
+    const matchText = formatMatchLabel(court.currentMatch);
+    setConfirmConfig({
+      title: `ยืนยันจบเกม "${court.name}" ?`,
+      description: `บันทึกสถิติเกม (${matchText}) และเคลียร์คอร์ทให้ว่าง โดยคงคิวถัดไปเดิมไว้`,
+      confirmLabel: 'ยืนยันจบเกม',
+      onConfirm: () => actions.finishGame(courtId),
+    });
+  };
+
+  const requestCancelMatch = (courtId: string) => {
+    const court = state.courts.find((c) => c.id === courtId);
+    if (!court || !court.currentMatch) return;
+    const matchText = formatMatchLabel(court.currentMatch);
+    setConfirmConfig({
+      title: `ยกเลิกแมตช์ "${court.name}" ?`,
+      description: `ยกเลิกเกม (${matchText}) โดยไม่นับจำนวนเกมและไม่บันทึกลงประวัติ`,
+      confirmLabel: 'ยืนยันยกเลิกแมตช์',
+      onConfirm: () => actions.cancelMatch(courtId),
+    });
+  };
+
+  const requestAssignNext = (courtId: string) => {
+    const court = state.courts.find((c) => c.id === courtId);
+    if (!court || court.currentMatch) return;
+    const preview = peekNextMatchForCourt(state, courtId);
+    const description = preview
+      ? `ดึงคิว #${preview.queueIndex + 1}: ${formatMatchLabel(preview.match)} ลงสนาม`
+      : 'ระบบจะจัดคู่ใหม่จากผู้เล่นที่ว่างอยู่ลงคอร์ทนี้';
+    setConfirmConfig({
+      title: `ยืนยันดึงคิวลง "${court.name}" ?`,
+      description,
+      confirmLabel: 'ยืนยันดึงคิวลง',
+      onConfirm: () => actions.assignNext(courtId),
+    });
+  };
 
   const requestRemoveCourt = (courtId: string) => {
     const court = state.courts.find((c) => c.id === courtId);
@@ -110,7 +174,7 @@ export function HostPage({
   ];
 
   return (
-    <div className="min-h-screen bg-[#F5F5F0] text-[#1C1917] pb-20 md:pb-12">
+    <div className="min-h-[100dvh] bg-[#F5F5F0] text-[#1C1917] pb-28 md:pb-12">
       {/* Compact Sticky Header with Inline Mini Stats */}
       <header className="sticky top-0 z-20 bg-[#F5F5F0]/95 backdrop-blur-sm border-b border-[#E2DFD7]">
         <div className="max-w-4xl mx-auto px-3.5 sm:px-6 py-2.5 flex items-center justify-between gap-2">
@@ -163,7 +227,7 @@ export function HostPage({
               <button
                 key={key}
                 type="button"
-                onClick={() => setActiveTab(key)}
+                onClick={() => handleSelectTab(key)}
                 className={`py-2.5 text-sm border-b-2 -mb-px transition cursor-pointer ${
                   active
                     ? 'border-[#C2410C] text-[#1C1917] font-semibold'
@@ -185,9 +249,10 @@ export function HostPage({
               onAddCourt={actions.addCourt}
               onRemoveCourt={requestRemoveCourt}
               onChangeCourtMode={actions.changeCourtMode}
-              onAssignNext={actions.assignNext}
+              onAssignNext={requestAssignNext}
               onAssignManual={actions.assignManual}
-              onFinishGame={actions.finishGame}
+              onFinishGame={requestFinishGame}
+              onCancelMatch={requestCancelMatch}
             />
             <QueuePanel
               queue={state.queue}
@@ -235,7 +300,7 @@ export function HostPage({
               <button
                 key={key}
                 type="button"
-                onClick={() => setActiveTab(key)}
+                onClick={() => handleSelectTab(key)}
                 className={`relative flex flex-col items-center justify-center gap-0.5 py-2 text-[11px] font-medium transition cursor-pointer ${
                   active ? 'text-[#C2410C]' : 'text-[#78716C]'
                 }`}
@@ -258,6 +323,7 @@ export function HostPage({
           expiresAt={expiresAt}
           onChangeSessionName={actions.setSessionName}
           onShareLink={actions.copyShareLink}
+          onShareEditLink={actions.copyEditShareLink}
           onOpenReport={() => setShowReport(true)}
           onResetSession={requestResetSession}
           onCloseRoom={requestCloseRoom}

@@ -1,3 +1,7 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
+import { fileURLToPath } from 'node:url';
 import type { Response } from 'express';
 import { appConfig } from '../../config/config.ts';
 import {
@@ -5,7 +9,19 @@ import {
   ROOM_ERRORS,
   ROOM_ID_PATTERN,
 } from '../../constants/roomConstants.ts';
-import { generateHostToken, generateRoomId } from '../../utils/tokenGenerator.ts';
+import {
+  generateHostToken,
+  generateRoomId,
+  isValidToken,
+} from '../../utils/tokenGenerator.ts';
+
+const HOST_TOKEN_PATTERN = /^[A-Za-z0-9_-]{12,128}$/;
+
+export interface RoomListener {
+  res: Response;
+  isHost: boolean;
+  cleanup?: () => void;
+}
 
 export interface RoomRecord {
   roomId: string;
@@ -14,7 +30,15 @@ export interface RoomRecord {
   createdAt: number;
   updatedAt: number;
   expiresAt: number;
-  listeners: Set<Response>;
+}
+
+interface RoomRow {
+  room_id: string;
+  host_token: string;
+  state_json: string;
+  created_at: number;
+  updated_at: number;
+  expires_at: number;
 }
 
 export class RoomLimitError extends Error {
@@ -24,9 +48,105 @@ export class RoomLimitError extends Error {
   }
 }
 
-const rooms = new Map<string, RoomRecord>();
+function resolveDefaultDbPath(): string {
+  if (appConfig.roomDbPath) {
+    return path.resolve(appConfig.roomDbPath);
+  }
+  const __filename = fileURLToPath(import.meta.url);
+  const __dirname = path.dirname(__filename);
+  const upTwo = path.resolve(__dirname, '../..');
+  const backendRoot =
+    path.basename(upTwo) === 'dist' ? path.resolve(upTwo, '..') : upTwo;
+  return path.join(backendRoot, 'data', 'rooms.db');
+}
+
+const dbPath = resolveDefaultDbPath();
+fs.mkdirSync(path.dirname(dbPath), { recursive: true });
+
+const db = new DatabaseSync(dbPath);
+db.exec(`
+  PRAGMA busy_timeout = 5000;
+  PRAGMA journal_mode = WAL;
+  PRAGMA synchronous = NORMAL;
+  CREATE TABLE IF NOT EXISTS rooms (
+    room_id TEXT PRIMARY KEY,
+    host_token TEXT NOT NULL,
+    state_json TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL,
+    expires_at INTEGER NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS idx_rooms_expires_at ON rooms(expires_at);
+`);
+
+const stmtSelectRoom = db.prepare('SELECT * FROM rooms WHERE room_id = ?');
+const stmtSelectAllRooms = db.prepare('SELECT * FROM rooms ORDER BY updated_at DESC');
+const stmtCountRooms = db.prepare('SELECT COUNT(*) AS count FROM rooms');
+const stmtUpsertRoom = db.prepare(`
+  INSERT INTO rooms (room_id, host_token, state_json, created_at, updated_at, expires_at)
+  VALUES (?, ?, ?, ?, ?, ?)
+  ON CONFLICT(room_id) DO UPDATE SET
+    host_token = excluded.host_token,
+    state_json = excluded.state_json,
+    updated_at = excluded.updated_at,
+    expires_at = excluded.expires_at
+`);
+const stmtUpdateState = db.prepare(`
+  UPDATE rooms
+  SET state_json = ?, updated_at = ?, expires_at = ?
+  WHERE room_id = ?
+`);
+const stmtDeleteRoom = db.prepare('DELETE FROM rooms WHERE room_id = ?');
+const stmtSelectExpiredIds = db.prepare('SELECT room_id FROM rooms WHERE expires_at < ?');
+
+function rowToRoom(row: RoomRow): RoomRecord {
+  let parsedState: unknown = {};
+  try {
+    parsedState = JSON.parse(row.state_json);
+  } catch {
+    parsedState = {};
+  }
+  return {
+    roomId: row.room_id,
+    hostToken: row.host_token,
+    state: parsedState,
+    createdAt: Number(row.created_at),
+    updatedAt: Number(row.updated_at),
+    expiresAt: Number(row.expires_at),
+  };
+}
+
+const listenersByRoom = new Map<string, Set<RoomListener>>();
 const serverStartedAt = Date.now();
 const ipCreateTimestamps = new Map<string, number[]>();
+
+export function getRoomListeners(roomId: string): Set<RoomListener> {
+  const key = roomId.toUpperCase();
+  let set = listenersByRoom.get(key);
+  if (!set) {
+    set = new Set();
+    listenersByRoom.set(key, set);
+  }
+  return set;
+}
+
+export function addRoomListener(roomId: string, listener: RoomListener): void {
+  getRoomListeners(roomId).add(listener);
+}
+
+export function removeRoomListener(roomId: string, listener: RoomListener): void {
+  const key = roomId.toUpperCase();
+  const set = listenersByRoom.get(key);
+  if (!set) return;
+  set.delete(listener);
+  if (set.size === 0) {
+    listenersByRoom.delete(key);
+  }
+}
+
+export function getRoomListenerCount(roomId: string): number {
+  return listenersByRoom.get(roomId.toUpperCase())?.size ?? 0;
+}
 
 export function checkCreateRateLimit(ip: string): boolean {
   const now = Date.now();
@@ -58,10 +178,12 @@ export interface SystemRoomSummary {
 export function getSystemOverview() {
   cleanupExpiredRooms();
 
+  const rows = stmtSelectAllRooms.all() as unknown as RoomRow[];
   const roomSummaries: SystemRoomSummary[] = [];
   let totalViewers = 0;
 
-  for (const room of rooms.values()) {
+  for (const row of rows) {
+    const room = rowToRoom(row);
     const s = (room.state ?? {}) as Record<string, unknown>;
     const players = Array.isArray(s.players) ? s.players : [];
     const courts = Array.isArray(s.courts) ? s.courts : [];
@@ -71,7 +193,7 @@ export function getSystemOverview() {
       (c) => c && typeof c === 'object' && Boolean((c as Record<string, unknown>).currentMatch)
     ).length;
 
-    const viewersCount = room.listeners.size;
+    const viewersCount = getRoomListenerCount(room.roomId);
     totalViewers += viewersCount;
 
     roomSummaries.push({
@@ -93,7 +215,7 @@ export function getSystemOverview() {
     status: 'ok',
     startedAt: serverStartedAt,
     uptimeSeconds: Math.floor(process.uptime()),
-    activeRooms: rooms.size,
+    activeRooms: roomSummaries.length,
     maxActiveRooms: appConfig.maxActiveRooms,
     totalViewers,
     maxViewersPerRoom: appConfig.maxViewersPerRoom,
@@ -102,7 +224,7 @@ export function getSystemOverview() {
       rss: Math.round((mem.rss / 1024 / 1024) * 10) / 10,
       heapUsed: Math.round((mem.heapUsed / 1024 / 1024) * 10) / 10,
     },
-    rooms: roomSummaries.sort((a, b) => b.updatedAt - a.updatedAt),
+    rooms: roomSummaries,
   };
 }
 
@@ -111,18 +233,20 @@ export function getSystemOverview() {
  * Ensures skill levels are never leaked even via DevTools / Network / SSE.
  */
 export function sanitizeStateForViewer(rawState: unknown): unknown {
-  if (!rawState || typeof rawState !== 'object') return rawState;
+  if (!rawState || typeof rawState !== 'object' || Array.isArray(rawState)) {
+    return rawState;
+  }
   const state = rawState as Record<string, unknown>;
 
   const stripMatch = (match: unknown) => {
-    if (!match || typeof match !== 'object') return match;
+    if (!match || typeof match !== 'object' || Array.isArray(match)) return match;
     const { skillDiff: _removed, ...rest } = match as Record<string, unknown>;
     return rest;
   };
 
   const sanitizedPlayers = Array.isArray(state.players)
     ? state.players.map((p) => {
-        if (!p || typeof p !== 'object') return p;
+        if (!p || typeof p !== 'object' || Array.isArray(p)) return p;
         const { skill: _removed, ...rest } = p as Record<string, unknown>;
         return rest;
       })
@@ -130,7 +254,7 @@ export function sanitizeStateForViewer(rawState: unknown): unknown {
 
   const sanitizedCourts = Array.isArray(state.courts)
     ? state.courts.map((c) => {
-        if (!c || typeof c !== 'object') return c;
+        if (!c || typeof c !== 'object' || Array.isArray(c)) return c;
         const court = c as Record<string, unknown>;
         return {
           ...court,
@@ -143,23 +267,34 @@ export function sanitizeStateForViewer(rawState: unknown): unknown {
     ? state.queue.map(stripMatch)
     : state.queue;
 
+  const sanitizedHistory = Array.isArray(state.history)
+    ? state.history.map(stripMatch)
+    : state.history;
+
   return {
     ...state,
     players: sanitizedPlayers,
     courts: sanitizedCourts,
     queue: sanitizedQueue,
+    history: sanitizedHistory,
     fixedPairs: [],
   };
 }
 
+function countRoomsRaw(): number {
+  const row = stmtCountRooms.get() as { count?: number } | undefined;
+  return Number(row?.count ?? 0);
+}
+
 export function getActiveRoomCount(): number {
   cleanupExpiredRooms();
-  return rooms.size;
+  return countRoomsRaw();
 }
 
 export function getValidRoom(roomId: string): RoomRecord | null {
-  const room = rooms.get(roomId.toUpperCase());
-  if (!room) return null;
+  const row = stmtSelectRoom.get(roomId.toUpperCase()) as unknown as RoomRow | undefined;
+  if (!row) return null;
+  const room = rowToRoom(row);
   if (Date.now() > room.expiresAt) {
     closeRoom(room.roomId, 'expired');
     return null;
@@ -172,35 +307,75 @@ export function closeRoom(
   reason: 'expired' | 'closed' = 'closed'
 ): boolean {
   const key = roomId.toUpperCase();
-  const room = rooms.get(key);
-  if (!room) return false;
-
-  for (const res of room.listeners) {
-    try {
-      res.write(`event: ${reason}\ndata: ${JSON.stringify({ roomId: room.roomId, reason })}\n\n`);
-      res.end();
-    } catch {
-      // ignore broken pipe
+  const result = stmtDeleteRoom.run(key);
+  const listeners = listenersByRoom.get(key);
+  if (listeners) {
+    const snapshot = Array.from(listeners);
+    listeners.clear();
+    listenersByRoom.delete(key);
+    const payload = `event: ${reason}\ndata: ${JSON.stringify({ roomId: key, reason })}\n\n`;
+    for (const listener of snapshot) {
+      try {
+        if (!listener.res.writableEnded && !listener.res.destroyed) {
+          listener.res.write(payload);
+          listener.res.end();
+        }
+      } catch {
+        // ignore broken pipe
+      } finally {
+        listener.cleanup?.();
+      }
     }
   }
-  room.listeners.clear();
-  rooms.delete(key);
-  return true;
+  return Number(result.changes) > 0;
 }
 
 export function broadcastRoom(room: RoomRecord): void {
-  const payload = JSON.stringify({
-    roomId: room.roomId,
-    state: sanitizeStateForViewer(room.state),
-    updatedAt: room.updatedAt,
-    expiresAt: room.expiresAt,
-  });
-  for (const res of room.listeners) {
-    try {
-      res.write(`event: state\ndata: ${payload}\n\n`);
-    } catch {
-      room.listeners.delete(res);
+  const key = room.roomId.toUpperCase();
+  const listeners = listenersByRoom.get(key);
+  if (!listeners || listeners.size === 0) return;
+
+  let viewerPayload: string | null = null;
+  let hostPayload: string | null = null;
+  const deadListeners: RoomListener[] = [];
+
+  for (const listener of listeners) {
+    if (listener.res.writableEnded || listener.res.destroyed) {
+      deadListeners.push(listener);
+      continue;
     }
+    try {
+      if (listener.isHost) {
+        if (!hostPayload) {
+          hostPayload = JSON.stringify({
+            roomId: room.roomId,
+            isHost: true,
+            state: room.state,
+            updatedAt: room.updatedAt,
+            expiresAt: room.expiresAt,
+          });
+        }
+        listener.res.write(`event: state\ndata: ${hostPayload}\n\n`);
+      } else {
+        if (!viewerPayload) {
+          viewerPayload = JSON.stringify({
+            roomId: room.roomId,
+            isHost: false,
+            state: sanitizeStateForViewer(room.state),
+            updatedAt: room.updatedAt,
+            expiresAt: room.expiresAt,
+          });
+        }
+        listener.res.write(`event: state\ndata: ${viewerPayload}\n\n`);
+      }
+    } catch {
+      deadListeners.push(listener);
+    }
+  }
+
+  for (const dead of deadListeners) {
+    removeRoomListener(key, dead);
+    dead.cleanup?.();
   }
 }
 
@@ -220,28 +395,44 @@ export function createOrRecoverRoom(params: {
 
   const existing = getValidRoom(roomId);
   if (existing) {
-    if (typeof requestedToken === 'string' && existing.hostToken === requestedToken) {
-      existing.state = state;
-      existing.updatedAt = Date.now();
-      existing.expiresAt = existing.updatedAt + appConfig.roomTtlMs;
-      broadcastRoom(existing);
-      return { room: existing, created: false };
+    if (
+      typeof requestedToken === 'string' &&
+      isValidToken(requestedToken, existing.hostToken)
+    ) {
+      const updatedAt = Date.now();
+      const expiresAt = updatedAt + appConfig.roomTtlMs;
+      stmtUpdateState.run(JSON.stringify(state), updatedAt, expiresAt, existing.roomId);
+      const updated: RoomRecord = {
+        ...existing,
+        state,
+        updatedAt,
+        expiresAt,
+      };
+      broadcastRoom(updated);
+      return { room: updated, created: false };
     }
     roomId = generateRoomId();
   }
 
-  if (rooms.size >= appConfig.maxActiveRooms) {
+  const activeCount = countRoomsRaw();
+  if (activeCount >= appConfig.maxActiveRooms) {
     throw new RoomLimitError(appConfig.maxActiveRooms);
   }
 
-  while (rooms.has(roomId)) {
+  let attempts = 0;
+  while (stmtSelectRoom.get(roomId)) {
+    attempts += 1;
+    if (attempts > 20) {
+      throw new Error('Failed to allocate unique room ID');
+    }
     roomId = generateRoomId();
   }
 
   const now = Date.now();
   const hostToken =
     typeof requestedToken === 'string' &&
-    requestedToken.length >= MIN_HOST_TOKEN_LENGTH
+    requestedToken.length >= MIN_HOST_TOKEN_LENGTH &&
+    HOST_TOKEN_PATTERN.test(requestedToken)
       ? requestedToken
       : generateHostToken();
 
@@ -252,10 +443,17 @@ export function createOrRecoverRoom(params: {
     createdAt: now,
     updatedAt: now,
     expiresAt: now + appConfig.roomTtlMs,
-    listeners: new Set(),
   };
 
-  rooms.set(roomId, record);
+  stmtUpsertRoom.run(
+    record.roomId,
+    record.hostToken,
+    JSON.stringify(record.state),
+    record.createdAt,
+    record.updatedAt,
+    record.expiresAt
+  );
+
   return { room: record, created: true };
 }
 
@@ -263,25 +461,32 @@ export function updateRoomState(
   room: RoomRecord,
   state: unknown
 ): { updatedAt: number; expiresAt: number; viewersCount: number } {
-  room.state = state;
-  room.updatedAt = Date.now();
-  room.expiresAt = room.updatedAt + appConfig.roomTtlMs;
-  broadcastRoom(room);
+  const updatedAt = Date.now();
+  const expiresAt = updatedAt + appConfig.roomTtlMs;
+  stmtUpdateState.run(JSON.stringify(state), updatedAt, expiresAt, room.roomId);
+
+  const updated: RoomRecord = {
+    ...room,
+    state,
+    updatedAt,
+    expiresAt,
+  };
+  broadcastRoom(updated);
 
   return {
-    updatedAt: room.updatedAt,
-    expiresAt: room.expiresAt,
-    viewersCount: room.listeners.size,
+    updatedAt,
+    expiresAt,
+    viewersCount: getRoomListenerCount(room.roomId),
   };
 }
 
 export function cleanupExpiredRooms(): void {
   const now = Date.now();
-  for (const [id, room] of rooms.entries()) {
-    if (now > room.expiresAt) {
-      closeRoom(id, 'expired');
-    }
+  const expiredRows = stmtSelectExpiredIds.all(now) as unknown as { room_id: string }[];
+  for (const row of expiredRows) {
+    closeRoom(row.room_id, 'expired');
   }
+
   const windowStart = now - appConfig.rateLimitWindowMs;
   for (const [ip, timestamps] of ipCreateTimestamps.entries()) {
     const recent = timestamps.filter((ts) => ts > windowStart);
@@ -297,4 +502,29 @@ export function startRoomCleanupScheduler(): NodeJS.Timeout {
   const timer = setInterval(cleanupExpiredRooms, appConfig.cleanupIntervalMs);
   timer.unref();
   return timer;
+}
+
+export function closeAllListenersAndDb(): void {
+  for (const [, listeners] of listenersByRoom.entries()) {
+    const snapshot = Array.from(listeners);
+    listeners.clear();
+    for (const listener of snapshot) {
+      try {
+        if (!listener.res.writableEnded && !listener.res.destroyed) {
+          listener.res.end();
+        }
+      } catch {
+        // ignore
+      } finally {
+        listener.cleanup?.();
+      }
+    }
+  }
+  listenersByRoom.clear();
+
+  try {
+    db.close();
+  } catch {
+    // ignore if already closed
+  }
 }

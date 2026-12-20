@@ -5,24 +5,29 @@ export interface ParsedLinePlayer {
   note?: string;
 }
 
-const NUMBERED_LINE_REGEX = /^\s*\d{1,3}\s*(?:[.)\-:]\s*|\s+)(.*)$/;
-const EMPTY_NUMBERED_LINE_REGEX = /^\s*\d{1,3}\s*[.)\-:]?\s*$/;
+const NUMBERED_LINE_REGEX = /^\s*\d{1,3}(?:\uFE0F?\u20E3\s*|\s*(?:[.)\-:]\s*|\s+))(.*)$/;
+const EMPTY_NUMBERED_LINE_REGEX = /^\s*\d{1,3}(?:\uFE0F?\u20E3|\s*[.)\-:]?)\s*$/;
 const URL_REGEX = /https?:\/\/\S+/i;
-const TIME_RANGE_REGEX = /^\s*\d{1,2}[:.]\d{2}\s*[-–—]\s*\d{1,2}[:.]\d{2}/;
+const TIME_RANGE_REGEX =
+  /^\s*\d{1,2}[:.]\d{2}(?:\s*[-–—]\s*\d{1,2}[:.]\d{2}|\s*(?:น\.?|am|pm)(?=\s|$)|\s*$)/i;
 
 function stripEmojis(str: string): string {
-  return str.replace(/\p{Extended_Pictographic}|\uFE0F|\u200D/gu, '');
+  return str.replace(/\p{Extended_Pictographic}|\uFE0F|\u200D|\u20E3/gu, '');
 }
 
 function cleanPlayerName(rawContent: string): { name: string; note?: string } {
   const withoutEmoji = stripEmojis(rawContent).trim();
   if (!withoutEmoji) return { name: '' };
 
-  // Remove parenthetical notes like (+-), (เพื่อน), (+1)
-  const beforeParen = withoutEmoji.split(/[([（]/)[0].trim();
+  // Remove parenthetical notes like (+-), (เพื่อน), (+1), including leading tags like "(เพื่อน) บอย"
+  const withoutParens = withoutEmoji
+    .replace(/\([^)]*\)|\[[^\]]*\]|（[^）]*）/g, ' ')
+    .split(/[([（]/)[0]
+    .trim();
 
-  // Strip trailing status symbols like ++—, +-, --, ++, ~, !, ?, .
-  const cleaned = beforeParen
+  // Strip leading bullet/status symbols and trailing status symbols like ++—, +-, --, ++, ~, !, ?, .
+  const cleaned = withoutParens
+    .replace(/^[+\-–—~!?.,/\\|*•·]+\s*/g, '')
     .replace(/[+\-–—~!?.,/\\|]+$/g, '')
     .trim();
 

@@ -35,6 +35,8 @@ export function getMatchPlayerIds(match: Match): string[] {
 export function getFixedPartnerMap(fixedPairs: FixedPair[]): Map<string, string> {
   const map = new Map<string, string>();
   for (const fp of fixedPairs) {
+    if (fp.playerAId === fp.playerBId) continue;
+    if (map.has(fp.playerAId) || map.has(fp.playerBId)) continue;
     map.set(fp.playerAId, fp.playerBId);
     map.set(fp.playerBId, fp.playerAId);
   }
@@ -46,6 +48,7 @@ interface HistoryStats {
   opponentCounts: Map<string, number>;
   lastTeammates: Map<string, Set<string>>;
   lastOpponents: Map<string, Set<string>>;
+  lastMatchGroup?: Map<string, Set<string>>;
 }
 
 function buildHistoryStats(
@@ -56,6 +59,7 @@ function buildHistoryStats(
   const opponentCounts = new Map<string, number>();
   const lastTeammates = new Map<string, Set<string>>();
   const lastOpponents = new Map<string, Set<string>>();
+  const lastMatchGroup = new Map<string, Set<string>>();
 
   const addMatch = (teamA: string[], teamB: string[]) => {
     const recordTeam = (team: string[]) => {
@@ -84,6 +88,11 @@ function buildHistoryStats(
       lastTeammates.set(p, new Set(teamB.filter((x) => x !== p)));
       lastOpponents.set(p, new Set(teamA));
     }
+
+    const group = new Set([...teamA, ...teamB]);
+    for (const p of group) {
+      lastMatchGroup.set(p, group);
+    }
   };
 
   for (const entry of history) {
@@ -95,7 +104,7 @@ function buildHistoryStats(
     }
   }
 
-  return { teammateCounts, opponentCounts, lastTeammates, lastOpponents };
+  return { teammateCounts, opponentCounts, lastTeammates, lastOpponents, lastMatchGroup };
 }
 
 /**
@@ -140,6 +149,8 @@ function buildDoublesUnits(
   const units: Unit[] = [];
 
   for (const fp of fixedPairs) {
+    if (fp.playerAId === fp.playerBId) continue;
+    if (used.has(fp.playerAId) || used.has(fp.playerBId)) continue;
     const pA = candidateMap.get(fp.playerAId);
     const pB = candidateMap.get(fp.playerBId);
     if (pA && pB) {
@@ -196,7 +207,10 @@ function scoreDoublesSplit(
   let repeatPenalty = 0;
   const checkTeammates = (p1: Player, p2: Player) => {
     if (partnerMap.get(p1.id) === p2.id) return;
-    if (historyStats.lastTeammates.get(p1.id)?.has(p2.id)) {
+    if (
+      historyStats.lastTeammates.get(p1.id)?.has(p2.id) ||
+      historyStats.lastTeammates.get(p2.id)?.has(p1.id)
+    ) {
       repeatPenalty += 170;
     }
     const count = historyStats.teammateCounts.get(pairKey(p1.id, p2.id)) ?? 0;
@@ -208,12 +222,35 @@ function scoreDoublesSplit(
   // Opponent repeat penalty
   for (const a of teamA) {
     for (const b of teamB) {
-      if (historyStats.lastOpponents.get(a.id)?.has(b.id)) {
+      if (
+        historyStats.lastOpponents.get(a.id)?.has(b.id) ||
+        historyStats.lastOpponents.get(b.id)?.has(a.id)
+      ) {
         repeatPenalty += 35;
       }
       const count = historyStats.opponentCounts.get(pairKey(a.id, b.id)) ?? 0;
       repeatPenalty += count * 10;
     }
+  }
+
+  // Group repeat penalty: encourage mixing across courts (repeat at most 2 players from the same last match)
+  let maxLastMatchOverlap = 0;
+  const allIds = all.map((p) => p.id);
+  for (const p of all) {
+    const group = historyStats.lastMatchGroup?.get(p.id);
+    if (!group) continue;
+    let overlap = 0;
+    for (const id of allIds) {
+      if (group.has(id)) overlap++;
+    }
+    if (overlap > maxLastMatchOverlap) {
+      maxLastMatchOverlap = overlap;
+    }
+  }
+  if (maxLastMatchOverlap >= 4) {
+    repeatPenalty += 260;
+  } else if (maxLastMatchOverlap === 3) {
+    repeatPenalty += 140;
   }
 
   return {
@@ -231,14 +268,15 @@ export function buildBestMatch(
   fixedPairs: FixedPair[],
   historyStats: HistoryStats
 ): Match | null {
-  if (candidates.length === 0) return null;
+  const activeCandidates = candidates.filter((p) => p.active);
+  if (activeCandidates.length === 0) return null;
 
-  const minGames = Math.min(...candidates.map((p) => p.gamesPlayed));
+  const minGames = Math.min(...activeCandidates.map((p) => p.gamesPlayed));
   const partnerMap = getFixedPartnerMap(fixedPairs);
 
   if (mode === 'singles') {
     // Players in a fixed pair are excluded from singles to strictly honor fixed pairing
-    const singlesCandidates = candidates
+    const singlesCandidates = activeCandidates
       .filter((p) => !partnerMap.has(p.id))
       .sort(
         (a, b) =>
@@ -261,7 +299,10 @@ export function buildBestMatch(
           computePlayerPriority(p2, minGames);
         const diff = Math.abs(p1.skill - p2.skill);
         let repeatPenalty = 0;
-        if (historyStats.lastOpponents.get(p1.id)?.has(p2.id)) {
+        if (
+          historyStats.lastOpponents.get(p1.id)?.has(p2.id) ||
+          historyStats.lastOpponents.get(p2.id)?.has(p1.id)
+        ) {
           repeatPenalty += 150;
         }
         repeatPenalty +=
@@ -287,7 +328,7 @@ export function buildBestMatch(
   }
 
   // Doubles mode (4 players)
-  const units = buildDoublesUnits(candidates, fixedPairs, minGames).slice(0, 12);
+  const units = buildDoublesUnits(activeCandidates, fixedPairs, minGames).slice(0, 12);
   const totalPlayersAvailable = units.reduce((acc, u) => acc + u.players.length, 0);
   if (totalPlayersAvailable < 4) return null;
 
@@ -431,9 +472,12 @@ export function recalculateQueue(
     activePlayers.map((p) => [p.id, { ...p }])
   );
   const simHistory: MatchHistoryEntry[] = [...state.history];
-  let simRound = state.roundCounter;
+  const hasActiveCourts = state.courts.some((c) => c.currentMatch !== null);
+  const activeFinishRound = state.roundCounter + 1;
+  let simRound = hasActiveCourts ? activeFinishRound : state.roundCounter;
 
   const busyIds = getBusyPlayerIds(state.courts);
+  const phase1ScheduledIds = new Set<string>();
   const queue: Match[] = [];
 
   // Phase 1: Schedule matches for currently free players first
@@ -472,8 +516,11 @@ export function recalculateQueue(
         );
         if (altMatch) {
           queue.push(altMatch);
-          for (const id of getMatchPlayerIds(altMatch)) freePoolIds.delete(id);
-          applySimulatedMatch(simPlayers, simHistory, altMatch, ++simRound);
+          for (const id of getMatchPlayerIds(altMatch)) {
+            freePoolIds.delete(id);
+            phase1ScheduledIds.add(id);
+          }
+          applySimulatedMatch(simPlayers, simHistory, altMatch, ++simRound, busyIds);
           modeIdx++;
           continue;
         }
@@ -484,8 +531,9 @@ export function recalculateQueue(
     queue.push(match);
     for (const id of getMatchPlayerIds(match)) {
       freePoolIds.delete(id);
+      phase1ScheduledIds.add(id);
     }
-    applySimulatedMatch(simPlayers, simHistory, match, ++simRound);
+    applySimulatedMatch(simPlayers, simHistory, match, ++simRound, busyIds);
     modeIdx++;
   }
 
@@ -494,9 +542,16 @@ export function recalculateQueue(
   const simAfterActive = new Map<string, Player>(
     Array.from(simPlayers.entries()).map(([id, p]) => [id, { ...p }])
   );
+  const activeSkipIds = new Set<string>([...busyIds, ...phase1ScheduledIds]);
   for (const court of state.courts) {
     if (court.currentMatch) {
-      applySimulatedMatch(simAfterActive, simHistory, court.currentMatch, ++simRound);
+      applySimulatedMatch(
+        simAfterActive,
+        simHistory,
+        court.currentMatch,
+        activeFinishRound,
+        activeSkipIds
+      );
     }
   }
 
@@ -528,7 +583,8 @@ function applySimulatedMatch(
   simPlayers: Map<string, Player>,
   simHistory: MatchHistoryEntry[],
   match: Match,
-  roundNum: number
+  roundNum: number,
+  skipWaitIds?: Set<string>
 ): void {
   const inMatch = new Set(getMatchPlayerIds(match));
   for (const [id, p] of simPlayers.entries()) {
@@ -537,7 +593,7 @@ function applySimulatedMatch(
       p.consecutiveGames += 1;
       p.consecutiveWaits = 0;
       p.lastPlayedAt = roundNum;
-    } else {
+    } else if (!skipWaitIds?.has(id)) {
       p.consecutiveWaits += 1;
       p.consecutiveGames = 0;
     }
@@ -550,6 +606,38 @@ function applySimulatedMatch(
     teamB: match.teamB,
     finishedAt: Date.now(),
   });
+}
+
+function getMatchKey(m: Match): string {
+  const tA = [...m.teamA].sort().join(',');
+  const tB = [...m.teamB].sort().join(',');
+  return `${m.mode}:${tA < tB ? `${tA}|${tB}` : `${tB}|${tA}`}`;
+}
+
+/**
+ * Previews the next conflict-free queued match that would be assigned to the court.
+ */
+export function peekNextMatchForCourt(
+  state: SessionState,
+  courtId: string
+): { match: Match; queueIndex: number } | null {
+  const court = state.courts.find((c) => c.id === courtId);
+  if (!court || court.currentMatch) return null;
+
+  const busyIds = getBusyPlayerIds(state.courts, courtId);
+  const playersMap = new Map(state.players.map((p) => [p.id, p]));
+
+  for (let i = 0; i < state.queue.length; i++) {
+    const candidate = state.queue[i];
+    if (
+      candidate.mode === court.mode &&
+      isMatchValid(candidate, playersMap, state.fixedPairs) &&
+      isMatchConflictFree(candidate, busyIds)
+    ) {
+      return { match: candidate, queueIndex: i };
+    }
+  }
+  return null;
 }
 
 /**
@@ -627,20 +715,25 @@ export function assignNextMatchToCourt(
   // If remainingQueue has fewer than desired matches, recalculate tail or full queue
   const targetSize = Math.max(4, nextCourts.length + 2);
   if (remainingQueue.length < targetSize) {
-    // Preserve skipped front matches that are waiting for busy players, regenerate the rest
-    const preserved = remainingQueue.filter(
+    // Preserve ONLY skipped front matches (ahead of chosenIndex) that are waiting for busy players,
+    // never hoisting Phase 2 lookahead tail matches ahead of ready/free players.
+    const skippedFront =
+      chosenIndex > 0
+        ? remainingQueue.slice(0, chosenIndex)
+        : chosenIndex === -1
+        ? remainingQueue.slice(0, 1)
+        : [];
+    const preserved = skippedFront.filter(
       (m) =>
         isMatchValid(m, playersMap, state.fixedPairs) &&
-        !isMatchConflictFree(m, newBusyIds)
+        (!isMatchConflictFree(m, newBusyIds) || m.mode !== court.mode)
     );
     const generated = recalculateQueue(nextState, targetSize);
-    const seenKeys = new Set(
-      preserved.map((m) => `${m.mode}:${[...m.teamA, ...m.teamB].sort().join(',')}`)
-    );
+    const seenKeys = new Set(preserved.map(getMatchKey));
     const merged = [...preserved];
     for (const gm of generated) {
       if (merged.length >= targetSize) break;
-      const key = `${gm.mode}:${[...gm.teamA, ...gm.teamB].sort().join(',')}`;
+      const key = getMatchKey(gm);
       if (!seenKeys.has(key)) {
         seenKeys.add(key);
         merged.push(gm);
@@ -650,6 +743,31 @@ export function assignNextMatchToCourt(
   }
 
   return nextState;
+}
+
+function preserveOrTopUpQueue(state: SessionState): Match[] {
+  const playersMap = new Map(state.players.map((p) => [p.id, p]));
+  const preserved = state.queue.filter((m) =>
+    isMatchValid(m, playersMap, state.fixedPairs)
+  );
+  const targetSize = Math.max(4, state.courts.length + 2);
+
+  if (preserved.length >= targetSize) {
+    return preserved;
+  }
+
+  const generated = recalculateQueue(state, targetSize);
+  const seenKeys = new Set(preserved.map(getMatchKey));
+  const merged = [...preserved];
+  for (const gm of generated) {
+    if (merged.length >= targetSize) break;
+    const key = getMatchKey(gm);
+    if (!seenKeys.has(key)) {
+      seenKeys.add(key);
+      merged.push(gm);
+    }
+  }
+  return merged;
 }
 
 /**
@@ -709,42 +827,35 @@ export function finishCourtGame(
     roundCounter: nextRound,
   };
 
-  // Sticky Queue: preserve already-announced valid queued matches in order
-  // so matches waiting for players from this court become ready instead of being recalculated away.
-  const playersMap = new Map(updatedPlayers.map((p) => [p.id, p]));
-  const preserved = afterFinish.queue.filter((m) =>
-    isMatchValid(m, playersMap, afterFinish.fixedPairs)
-  );
-  const targetSize = Math.max(4, afterFinish.courts.length + 2);
-
-  if (preserved.length >= targetSize) {
-    return {
-      ...afterFinish,
-      queue: preserved,
-    };
-  }
-
-  const matchKey = (m: Match) => {
-    const tA = [...m.teamA].sort().join(',');
-    const tB = [...m.teamB].sort().join(',');
-    return `${m.mode}:${tA < tB ? `${tA}|${tB}` : `${tB}|${tA}`}`;
-  };
-
-  const generated = recalculateQueue(afterFinish, targetSize);
-  const seenKeys = new Set(preserved.map(matchKey));
-  const merged = [...preserved];
-  for (const gm of generated) {
-    if (merged.length >= targetSize) break;
-    const key = matchKey(gm);
-    if (!seenKeys.has(key)) {
-      seenKeys.add(key);
-      merged.push(gm);
-    }
-  }
-
   return {
     ...afterFinish,
-    queue: merged,
+    queue: preserveOrTopUpQueue(afterFinish),
+  };
+}
+
+/**
+ * Cancels the active match on a court without recording stats or history,
+ * freeing the players and preserving valid announced queue entries.
+ */
+export function cancelCourtMatch(
+  state: SessionState,
+  courtId: string
+): SessionState {
+  const court = state.courts.find((c) => c.id === courtId);
+  if (!court || !court.currentMatch) return state;
+
+  const clearedCourts = state.courts.map((c) =>
+    c.id === courtId ? { ...c, currentMatch: null } : c
+  );
+
+  const afterCancel: SessionState = {
+    ...state,
+    courts: clearedCourts,
+  };
+
+  return {
+    ...afterCancel,
+    queue: preserveOrTopUpQueue(afterCancel),
   };
 }
 
@@ -783,8 +894,8 @@ export function assignManualMatchToCourt(
   const manualMatch: Match = {
     id: makeId('match'),
     mode: court.mode,
-    teamA,
-    teamB,
+    teamA: [...teamA],
+    teamB: [...teamB],
     skillDiff: Math.abs(skillA - skillB),
     startedAt: Date.now(),
   };

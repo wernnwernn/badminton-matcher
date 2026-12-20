@@ -25,11 +25,19 @@ export function FixedPairsPanel({
   const partnerMap = getFixedPartnerMap(fixedPairs);
 
   const availableForFix = players.filter((p) => !partnerMap.has(p.id));
+  const validPlayerAId = availableForFix.some((p) => p.id === playerAId)
+    ? playerAId
+    : '';
+  const validPlayerBId = availableForFix.some((p) => p.id === playerBId)
+    ? playerBId
+    : '';
 
   const handleAdd = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!playerAId || !playerBId || playerAId === playerBId) return;
-    onAddFixedPair?.(playerAId, playerBId);
+    if (!validPlayerAId || !validPlayerBId || validPlayerAId === validPlayerBId) {
+      return;
+    }
+    onAddFixedPair?.(validPlayerAId, validPlayerBId);
     setPlayerAId('');
     setPlayerBId('');
   };
@@ -45,26 +53,26 @@ export function FixedPairsPanel({
       {!readOnly && onAddFixedPair && (
         <form onSubmit={handleAdd} className="flex items-center gap-1.5">
           <select
-            value={playerAId}
+            value={validPlayerAId}
             onChange={(e) => setPlayerAId(e.target.value)}
             className="clean-select flex-1 min-w-0 h-10 rounded-lg border border-[#D6D3D1] bg-[#FAFAF8] text-xs font-medium text-[#1C1917] focus:border-[#C2410C] focus:outline-none cursor-pointer"
           >
             <option value="">คนที่ 1</option>
             {availableForFix.map((p) => (
-              <option key={p.id} value={p.id} disabled={p.id === playerBId}>
+              <option key={p.id} value={p.id} disabled={p.id === validPlayerBId}>
                 {p.name} (Lv.{p.skill})
               </option>
             ))}
           </select>
 
           <select
-            value={playerBId}
+            value={validPlayerBId}
             onChange={(e) => setPlayerBId(e.target.value)}
             className="clean-select flex-1 min-w-0 h-10 rounded-lg border border-[#D6D3D1] bg-[#FAFAF8] text-xs font-medium text-[#1C1917] focus:border-[#C2410C] focus:outline-none cursor-pointer"
           >
             <option value="">คนที่ 2</option>
             {availableForFix.map((p) => (
-              <option key={p.id} value={p.id} disabled={p.id === playerAId}>
+              <option key={p.id} value={p.id} disabled={p.id === validPlayerAId}>
                 {p.name} (Lv.{p.skill})
               </option>
             ))}
@@ -72,7 +80,11 @@ export function FixedPairsPanel({
 
           <button
             type="submit"
-            disabled={!playerAId || !playerBId || playerAId === playerBId}
+            disabled={
+              !validPlayerAId ||
+              !validPlayerBId ||
+              validPlayerAId === validPlayerBId
+            }
             className="h-10 shrink-0 rounded-lg bg-[#C2410C] px-3 text-xs font-semibold text-[#F5F5F0] inline-flex items-center gap-1 hover:bg-[#9A3412] disabled:opacity-30 transition cursor-pointer"
           >
             <Link2 className="w-3.5 h-3.5" />

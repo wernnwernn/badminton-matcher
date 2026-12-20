@@ -19,7 +19,7 @@ export default function App() {
 
   const navigate = useCallback((to: string) => {
     window.history.pushState({}, '', to);
-    setPathname(to);
+    setPathname(window.location.pathname);
   }, []);
 
   if (/^\/system\/?$/i.test(pathname)) {

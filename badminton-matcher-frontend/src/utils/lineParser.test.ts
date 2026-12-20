@@ -49,4 +49,35 @@ https://maps.app.goo.gl/FR7noRRYUa52vNr97?g_st=ipc
     const parsed = parseLineSignupText('เอ, บี\nซี');
     expect(parsed.map((p) => p.name)).toEqual(['เอ', 'บี', 'ซี']);
   });
+
+  it('handles leading parenthetical tags, leading bullets, Thai prefixes, keycap numbers, and single time lines', () => {
+    const sample = `🏸ก๊วนแบดเย็นนี้
+18.00 น.
+19:30น.
+1. (เพื่อน) บอย
+2. [มาช้า] พี่ตะวัน
+3. - พุ่ม
+4. * ไอซ์
+5️⃣ โค้ช บอย
+6. อ. สมชาย
+7. เอ (เพื่อน
+8. -
+9. (ว่าง)`;
+
+    const parsed = parseLineSignupText(sample);
+    expect(parsed.map((p) => p.name)).toEqual([
+      'บอย',
+      'พี่ตะวัน',
+      'พุ่ม',
+      'ไอซ์',
+      'โค้ช บอย',
+      'อ. สมชาย',
+      'เอ',
+    ]);
+  });
+
+  it('returns empty array for empty or whitespace-only input', () => {
+    expect(parseLineSignupText('')).toEqual([]);
+    expect(parseLineSignupText('   \n\t  ')).toEqual([]);
+  });
 });

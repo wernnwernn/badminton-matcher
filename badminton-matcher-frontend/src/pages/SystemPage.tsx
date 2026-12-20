@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Activity, RefreshCw } from 'lucide-react';
 import { apiUrl } from '../config/env';
 import { formatExpiry, formatTime } from '../utils/formatters';
@@ -48,6 +48,7 @@ export function SystemPage({ onNavigate }: SystemPageProps) {
   const [data, setData] = useState<SystemOverview | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
+  const mountedRef = useRef(true);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -55,23 +56,35 @@ export function SystemPage({ onNavigate }: SystemPageProps) {
       const res = await fetch(apiUrl('/api/system'));
       if (!res.ok) throw new Error('ไม่สามารถโหลดสถานะระบบได้');
       const json = (await res.json()) as SystemOverview;
+      if (!mountedRef.current) return;
       setData(json);
       setError(null);
     } catch (err) {
+      if (!mountedRef.current) return;
       setError(err instanceof Error ? err.message : 'เชื่อมต่อ Backend ไม่ได้');
     } finally {
-      setLoading(false);
+      if (mountedRef.current) {
+        setLoading(false);
+      }
     }
   }, []);
 
   useEffect(() => {
+    mountedRef.current = true;
     load();
-    const timer = window.setInterval(load, 10000);
-    return () => window.clearInterval(timer);
+    const timer = window.setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        load();
+      }
+    }, 10000);
+    return () => {
+      mountedRef.current = false;
+      window.clearInterval(timer);
+    };
   }, [load]);
 
   return (
-    <div className="min-h-screen bg-[#F5F5F0] text-[#1C1917] pb-12">
+    <div className="min-h-[100dvh] bg-[#F5F5F0] text-[#1C1917] pb-12">
       <header className="sticky top-0 z-20 bg-[#F5F5F0]/95 backdrop-blur-sm border-b border-[#E2DFD7]">
         <div className="max-w-4xl mx-auto px-4 sm:px-6 py-3 flex items-center justify-between gap-3">
           <div className="flex items-center gap-2">

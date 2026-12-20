@@ -13,6 +13,7 @@ export function WelcomePage({ onNavigate }: WelcomePageProps) {
   const [joinCode, setJoinCode] = useState('');
   const [creating, setCreating] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [joinError, setJoinError] = useState<string | null>(null);
 
   const myActiveRooms = listStoredHostRooms();
 
@@ -32,13 +33,29 @@ export function WelcomePage({ onNavigate }: WelcomePageProps) {
 
   const handleJoinRoom = (e: React.FormEvent) => {
     e.preventDefault();
-    const cleaned = joinCode.trim().toUpperCase();
-    if (!cleaned) return;
+    setJoinError(null);
+    const raw = joinCode.trim();
+    if (!raw) return;
+
+    // Support pasting full room URL (including ?edit=...) or raw room code
+    const urlMatch = raw.match(/\/room\/([A-Za-z0-9]+)(?:\?([^\s#]+))?/i);
+    if (urlMatch) {
+      const code = urlMatch[1].toUpperCase();
+      const query = urlMatch[2] ? `?${urlMatch[2]}` : '';
+      onNavigate(`/room/${code}${query}`);
+      return;
+    }
+
+    const cleaned = raw.replace(/[^A-Za-z0-9]/g, '').toUpperCase();
+    if (!cleaned) {
+      setJoinError('กรุณากรอกรหัสห้องเป็นตัวอักษรภาษาอังกฤษหรือตัวเลข');
+      return;
+    }
     onNavigate(`/room/${cleaned}`);
   };
 
   return (
-    <div className="min-h-screen bg-[#F5F5F0] text-[#1C1917] px-6 py-12 sm:py-20">
+    <div className="min-h-[100dvh] bg-[#F5F5F0] text-[#1C1917] px-6 py-12 sm:py-20">
       <div className="max-w-2xl mx-auto">
         {/* Editorial Masthead */}
         <header className="pb-10 border-b border-[#D6D3D1]">
@@ -160,31 +177,40 @@ export function WelcomePage({ onNavigate }: WelcomePageProps) {
               </p>
             </div>
 
-            <form
-              onSubmit={handleJoinRoom}
-              className="sm:col-span-8 flex flex-col sm:flex-row items-stretch sm:items-end gap-4"
-            >
-              <div className="flex-1">
-                <label className="block text-[11px] uppercase tracking-[0.18em] text-[#78716C] mb-2">
-                  รหัสห้อง
-                </label>
-                <input
-                  type="text"
-                  value={joinCode}
-                  onChange={(e) => setJoinCode(e.target.value.toUpperCase())}
-                  placeholder="A7K9M2"
-                  maxLength={12}
-                  className="w-full min-h-[48px] bg-transparent border-b border-[#1C1917] py-2 text-base font-mono uppercase tracking-[0.2em] text-[#1C1917] placeholder:text-[#A8A29E] focus:border-[#C2410C] focus:outline-none"
-                />
-              </div>
-              <button
-                type="submit"
-                disabled={!joinCode.trim()}
-                className="min-h-[48px] px-6 border border-[#1C1917] text-sm font-medium text-[#1C1917] hover:bg-[#1C1917] hover:text-[#F5F5F0] disabled:opacity-30 transition cursor-pointer"
+            <div className="sm:col-span-8 space-y-2">
+              <form
+                onSubmit={handleJoinRoom}
+                className="flex flex-col sm:flex-row items-stretch sm:items-end gap-4"
               >
-                เข้าดูห้อง
-              </button>
-            </form>
+                <div className="flex-1">
+                  <label className="block text-[11px] uppercase tracking-[0.18em] text-[#78716C] mb-2">
+                    รหัสห้อง
+                  </label>
+                  <input
+                    type="text"
+                    value={joinCode}
+                    onChange={(e) => {
+                      setJoinCode(e.target.value);
+                      if (joinError) setJoinError(null);
+                    }}
+                    placeholder="A7K9M2"
+                    className="w-full min-h-[48px] bg-transparent border-b border-[#1C1917] py-2 text-base font-mono uppercase tracking-[0.2em] text-[#1C1917] placeholder:text-[#A8A29E] focus:border-[#C2410C] focus:outline-none"
+                  />
+                </div>
+                <button
+                  type="submit"
+                  disabled={!joinCode.trim()}
+                  className="min-h-[48px] px-6 border border-[#1C1917] text-sm font-medium text-[#1C1917] hover:bg-[#1C1917] hover:text-[#F5F5F0] disabled:opacity-30 transition cursor-pointer"
+                >
+                  เข้าดูห้อง
+                </button>
+              </form>
+              {joinError && (
+                <p className="text-xs font-medium text-[#C2410C] border-l-2 border-[#C2410C] pl-3 py-1">
+                  {joinError}
+                </p>
+              )}
+            </div>
           </div>
         </section>
       </div>

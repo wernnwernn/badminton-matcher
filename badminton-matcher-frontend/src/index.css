@@ -18,6 +18,16 @@
     color: #1C1917;
     font-family: "IBM Plex Sans Thai", system-ui, -apple-system, sans-serif;
     -webkit-tap-highlight-color: transparent;
+    overscroll-behavior-y: none;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  button,
+  a,
+  select,
+  input,
+  textarea {
+    touch-action: manipulation;
   }
 
   h1,
@@ -25,6 +35,16 @@
   h3,
   .font-editorial {
     font-family: "Playfair Display", "Noto Serif Thai", Georgia, serif;
+  }
+}
+
+/* Unlayered so it overrides Tailwind v4 @layer utilities (text-xs/text-sm)
+   and reliably prevents iOS Safari auto-zoom when focusing form controls */
+@media (max-width: 639px) {
+  input:not([type="checkbox"]):not([type="radio"]),
+  select,
+  textarea {
+    font-size: 16px;
   }
 }
 

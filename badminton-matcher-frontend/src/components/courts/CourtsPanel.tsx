@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Link2, Play, Plus, Square, Trash2, UserCheck } from 'lucide-react';
+import { Link2, Play, Plus, Square, Trash2, UserCheck, XCircle } from 'lucide-react';
 import { Court, FixedPair, MatchMode, Player } from '../../types/badminton';
 import { getFixedPartnerMap } from '../../utils/matcherEngine';
 import { ManualMatchModal } from './ManualMatchModal';
@@ -15,6 +15,7 @@ interface CourtsPanelProps {
   onAssignNext?: (courtId: string) => void;
   onAssignManual?: (courtId: string, teamA: string[], teamB: string[]) => void;
   onFinishGame?: (courtId: string) => void;
+  onCancelMatch?: (courtId: string) => void;
 }
 
 export function CourtsPanel({
@@ -28,10 +29,16 @@ export function CourtsPanel({
   onAssignNext,
   onAssignManual,
   onFinishGame,
+  onCancelMatch,
 }: CourtsPanelProps) {
   const [newCourtName, setNewCourtName] = useState('');
   const [newCourtMode, setNewCourtMode] = useState<MatchMode>('doubles');
-  const [manualCourt, setManualCourt] = useState<Court | null>(null);
+  const [showAddForm, setShowAddForm] = useState(false);
+  const [manualCourtId, setManualCourtId] = useState<string | null>(null);
+
+  const manualCourt = manualCourtId
+    ? courts.find((c) => c.id === manualCourtId && !c.currentMatch) ?? null
+    : null;
 
   const playerMap = new Map(players.map((p) => [p.id, p]));
   const partnerMap = getFixedPartnerMap(fixedPairs);
@@ -42,13 +49,14 @@ export function CourtsPanel({
     onAddCourt?.(name, newCourtMode);
     setNewCourtName('');
     setNewCourtMode('doubles');
+    setShowAddForm(false);
   };
 
   const renderTeam = (teamIds: string[], label: string) => {
-    const teamPlayers = teamIds
-      .map((id) => playerMap.get(id))
-      .filter((p): p is Player => Boolean(p));
-    const totalSkill = teamPlayers.reduce((sum, p) => sum + (p.skill ?? 0), 0);
+    const totalSkill = teamIds.reduce(
+      (sum, id) => sum + (playerMap.get(id)?.skill ?? 0),
+      0
+    );
     const isFixed =
       teamIds.length === 2 && partnerMap.get(teamIds[0]) === teamIds[1];
 
@@ -62,18 +70,21 @@ export function CourtsPanel({
           {!readOnly && <span className="tabular-nums">รวม {totalSkill}</span>}
         </div>
         <div className="space-y-0.5">
-          {teamPlayers.map((p) => (
-            <div key={p.id} className="flex items-baseline justify-between gap-1.5">
-              <span className="text-[15px] font-semibold text-[#1C1917] truncate">
-                {p.name}
-              </span>
-              {!readOnly && (
-                <span className="shrink-0 text-[11px] font-mono text-[#78716C] tabular-nums">
-                  {p.skill}
+          {teamIds.map((id) => {
+            const p = playerMap.get(id);
+            return (
+              <div key={id} className="flex items-baseline justify-between gap-1.5">
+                <span className="text-[15px] font-semibold text-[#1C1917] truncate">
+                  {p?.name ?? '?'}
                 </span>
-              )}
-            </div>
-          ))}
+                {!readOnly && p && (
+                  <span className="shrink-0 text-[11px] font-mono text-[#78716C] tabular-nums">
+                    {p.skill}
+                  </span>
+                )}
+              </div>
+            );
+          })}
         </div>
       </div>
     );
@@ -81,32 +92,52 @@ export function CourtsPanel({
 
   return (
     <section className="space-y-3">
-      {/* Compact 1-row Add Court Bar (no wasted heading) */}
+      {/* Compact Header + Collapsible Add Court Bar on mobile to save vertical space */}
       {!readOnly && onAddCourt && (
-        <form onSubmit={handleAdd} className="flex items-center gap-2">
-          <input
-            type="text"
-            value={newCourtName}
-            onChange={(e) => setNewCourtName(e.target.value)}
-            placeholder={`ชื่อคอร์ท (เช่น คอร์ท ${courts.length + 1})`}
-            className="flex-1 min-w-0 h-10 rounded-lg border border-[#D6D3D1] bg-[#FAFAF8] px-3 text-sm text-[#1C1917] placeholder:text-[#A8A29E] focus:border-[#C2410C] focus:outline-none"
-          />
-          <select
-            value={newCourtMode}
-            onChange={(e) => setNewCourtMode(e.target.value as MatchMode)}
-            className="clean-select h-10 shrink-0 rounded-lg border border-[#D6D3D1] bg-[#FAFAF8] text-xs font-medium text-[#1C1917] focus:border-[#C2410C] focus:outline-none cursor-pointer"
-          >
-            <option value="doubles">คู่ (4)</option>
-            <option value="singles">เดี่ยว (2)</option>
-          </select>
-          <button
-            type="submit"
-            className="h-10 shrink-0 rounded-lg bg-[#1C1917] px-3.5 text-xs font-semibold text-[#F5F5F0] inline-flex items-center gap-1 hover:bg-[#C2410C] transition cursor-pointer"
-          >
-            <Plus className="w-3.5 h-3.5" />
-            เพิ่มคอร์ท
-          </button>
-        </form>
+        <div className="space-y-2">
+          <div className="flex items-center justify-between gap-2">
+            <h2 className="text-xs font-semibold uppercase tracking-wider text-[#57534E]">
+              คอร์ท ({courts.length})
+            </h2>
+            {courts.length > 0 && (
+              <button
+                type="button"
+                onClick={() => setShowAddForm((prev) => !prev)}
+                className="h-8 px-2.5 rounded-lg border border-[#D6D3D1] bg-[#FAFAF8] text-xs font-semibold text-[#1C1917] inline-flex items-center gap-1 hover:border-[#C2410C] hover:text-[#C2410C] transition cursor-pointer"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                {showAddForm ? 'ซ่อนฟอร์ม' : 'เพิ่มคอร์ท'}
+              </button>
+            )}
+          </div>
+
+          {(courts.length === 0 || showAddForm) && (
+            <form onSubmit={handleAdd} className="flex items-center gap-2">
+              <input
+                type="text"
+                value={newCourtName}
+                onChange={(e) => setNewCourtName(e.target.value)}
+                placeholder={`ชื่อคอร์ท (เช่น คอร์ท ${courts.length + 1})`}
+                className="flex-1 min-w-0 h-10 rounded-lg border border-[#D6D3D1] bg-[#FAFAF8] px-3 text-base sm:text-sm text-[#1C1917] placeholder:text-[#A8A29E] focus:border-[#C2410C] focus:outline-none"
+              />
+              <select
+                value={newCourtMode}
+                onChange={(e) => setNewCourtMode(e.target.value as MatchMode)}
+                className="clean-select h-10 shrink-0 rounded-lg border border-[#D6D3D1] bg-[#FAFAF8] text-base sm:text-xs font-medium text-[#1C1917] focus:border-[#C2410C] focus:outline-none cursor-pointer"
+              >
+                <option value="doubles">คู่ (4)</option>
+                <option value="singles">เดี่ยว (2)</option>
+              </select>
+              <button
+                type="submit"
+                className="h-10 shrink-0 rounded-lg bg-[#1C1917] px-3.5 text-xs font-semibold text-[#F5F5F0] inline-flex items-center gap-1 hover:bg-[#C2410C] transition cursor-pointer"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                เพิ่ม
+              </button>
+            </form>
+          )}
+        </div>
       )}
 
       {courts.length === 0 ? (
@@ -141,7 +172,7 @@ export function CourtsPanel({
                         onChange={(e) =>
                           onChangeCourtMode(court.id, e.target.value as MatchMode)
                         }
-                        className="clean-select h-7 rounded-md border border-[#E2DFD7] bg-[#F5F5F0] text-[11px] font-medium text-[#57534E] focus:border-[#C2410C] focus:outline-none cursor-pointer"
+                        className="clean-select h-8 sm:h-7 rounded-md border border-[#E2DFD7] bg-[#F5F5F0] text-[11px] font-medium text-[#57534E] focus:border-[#C2410C] focus:outline-none cursor-pointer"
                       >
                         <option value="doubles">คู่ (4)</option>
                         <option value="singles">เดี่ยว (2)</option>
@@ -184,15 +215,31 @@ export function CourtsPanel({
                       </div>
                     </div>
 
-                    {!readOnly && onFinishGame && (
-                      <button
-                        type="button"
-                        onClick={() => onFinishGame(court.id)}
-                        className="w-full h-9 rounded-lg border border-[#1C1917] text-xs font-semibold text-[#1C1917] inline-flex items-center justify-center gap-1.5 hover:bg-[#1C1917] hover:text-[#F5F5F0] transition cursor-pointer"
-                      >
-                        <Square className="w-3 h-3" />
-                        จบเกม
-                      </button>
+                    {!readOnly && (onFinishGame || onCancelMatch) && (
+                      <div className="grid grid-cols-5 gap-2">
+                        {onCancelMatch && (
+                          <button
+                            type="button"
+                            onClick={() => onCancelMatch(court.id)}
+                            className="col-span-2 h-10 rounded-lg border border-[#D6D3D1] bg-[#F5F5F0] text-xs font-semibold text-[#57534E] inline-flex items-center justify-center gap-1 hover:border-[#C2410C] hover:text-[#C2410C] transition cursor-pointer"
+                          >
+                            <XCircle className="w-3.5 h-3.5" />
+                            ยกเลิกแมตช์
+                          </button>
+                        )}
+                        {onFinishGame && (
+                          <button
+                            type="button"
+                            onClick={() => onFinishGame(court.id)}
+                            className={`${
+                              onCancelMatch ? 'col-span-3' : 'col-span-5'
+                            } h-10 rounded-lg border border-[#1C1917] bg-[#1C1917] text-xs font-semibold text-[#F5F5F0] inline-flex items-center justify-center gap-1.5 hover:bg-[#C2410C] hover:border-[#C2410C] transition cursor-pointer`}
+                          >
+                            <Square className="w-3 h-3" />
+                            จบเกม
+                          </button>
+                        )}
+                      </div>
                     )}
                   </>
                 ) : (
@@ -203,7 +250,7 @@ export function CourtsPanel({
                           <button
                             type="button"
                             onClick={() => onAssignNext(court.id)}
-                            className="h-9 rounded-lg bg-[#C2410C] text-xs font-semibold text-[#F5F5F0] inline-flex items-center justify-center gap-1 hover:bg-[#9A3412] transition cursor-pointer"
+                            className="h-10 rounded-lg bg-[#C2410C] text-xs font-semibold text-[#F5F5F0] inline-flex items-center justify-center gap-1 hover:bg-[#9A3412] transition cursor-pointer"
                           >
                             <Play className="w-3.5 h-3.5" />
                             ดึงคิวลง
@@ -212,8 +259,8 @@ export function CourtsPanel({
                         {onAssignManual && (
                           <button
                             type="button"
-                            onClick={() => setManualCourt(court)}
-                            className="h-9 rounded-lg border border-[#D6D3D1] bg-[#F5F5F0] text-xs font-semibold text-[#1C1917] inline-flex items-center justify-center gap-1 hover:border-[#1C1917] transition cursor-pointer"
+                            onClick={() => setManualCourtId(court.id)}
+                            className="h-10 rounded-lg border border-[#D6D3D1] bg-[#F5F5F0] text-xs font-semibold text-[#1C1917] inline-flex items-center justify-center gap-1 hover:border-[#1C1917] transition cursor-pointer"
                           >
                             <UserCheck className="w-3.5 h-3.5" />
                             จัดลงเอง
@@ -238,7 +285,7 @@ export function CourtsPanel({
           court={manualCourt}
           courts={courts}
           players={players}
-          onClose={() => setManualCourt(null)}
+          onClose={() => setManualCourtId(null)}
           onConfirm={onAssignManual}
         />
       )}

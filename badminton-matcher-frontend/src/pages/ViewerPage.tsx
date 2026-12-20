@@ -11,15 +11,24 @@ type ViewerTab = 'courts' | 'players' | 'history';
 
 interface ViewerPageProps {
   roomId: string;
+  onNavigate?: (path: string) => void;
 }
 
-export function ViewerPage({ roomId }: ViewerPageProps) {
+export function ViewerPage({ roomId, onNavigate }: ViewerPageProps) {
   const { state, updatedAt, status, errorMsg } = useRoomViewer(roomId);
   const [activeTab, setActiveTab] = useState<ViewerTab>('courts');
 
+  const goHome = () => {
+    if (onNavigate) {
+      onNavigate('/');
+    } else {
+      window.location.href = '/';
+    }
+  };
+
   if (status === 'error') {
     return (
-      <div className="min-h-screen bg-[#F5F5F0] flex items-center justify-center px-5">
+      <div className="min-h-[100dvh] bg-[#F5F5F0] flex items-center justify-center px-5">
         <div className="max-w-sm w-full rounded-xl border border-[#E2DFD7] bg-[#FAFAF8] p-6 text-center space-y-3">
           <p className="text-xs font-mono uppercase tracking-wider text-[#C2410C] font-semibold">
             {roomId}
@@ -28,12 +37,13 @@ export function ViewerPage({ roomId }: ViewerPageProps) {
             ไม่สามารถเปิดห้องนี้ได้
           </h1>
           <p className="text-sm text-[#57534E]">{errorMsg}</p>
-          <a
-            href="/"
-            className="inline-flex min-h-[42px] items-center justify-center rounded-lg bg-[#1C1917] px-5 text-sm font-medium text-[#F5F5F0] hover:bg-[#C2410C] transition"
+          <button
+            type="button"
+            onClick={goHome}
+            className="inline-flex min-h-[42px] items-center justify-center rounded-lg bg-[#1C1917] px-5 text-sm font-medium text-[#F5F5F0] hover:bg-[#C2410C] transition cursor-pointer"
           >
             กลับหน้าแรก
-          </a>
+          </button>
         </div>
       </div>
     );
@@ -41,7 +51,7 @@ export function ViewerPage({ roomId }: ViewerPageProps) {
 
   if (!state) {
     return (
-      <div className="min-h-screen bg-[#F5F5F0] flex items-center justify-center text-xs text-[#78716C]">
+      <div className="min-h-[100dvh] bg-[#F5F5F0] flex items-center justify-center text-xs text-[#78716C]">
         กำลังเชื่อมต่อห้อง {roomId}...
       </div>
     );
@@ -64,8 +74,13 @@ export function ViewerPage({ roomId }: ViewerPageProps) {
     },
   ];
 
+  const handleSelectTab = (tab: ViewerTab) => {
+    setActiveTab(tab);
+    window.scrollTo(0, 0);
+  };
+
   return (
-    <div className="min-h-screen bg-[#F5F5F0] text-[#1C1917] pb-20 md:pb-12">
+    <div className="min-h-[100dvh] bg-[#F5F5F0] text-[#1C1917] pb-28 md:pb-12">
       <header className="sticky top-0 z-20 bg-[#F5F5F0]/95 backdrop-blur-sm border-b border-[#E2DFD7]">
         <div className="max-w-4xl mx-auto px-3.5 sm:px-6 py-2.5 flex items-center justify-between gap-2">
           <div className="min-w-0">
@@ -97,12 +112,13 @@ export function ViewerPage({ roomId }: ViewerPageProps) {
             </div>
           </div>
 
-          <a
-            href="/"
-            className="shrink-0 rounded-lg border border-[#E2DFD7] bg-[#FAFAF8] px-3 py-1.5 text-xs font-medium text-[#57534E] hover:text-[#1C1917]"
+          <button
+            type="button"
+            onClick={goHome}
+            className="shrink-0 rounded-lg border border-[#E2DFD7] bg-[#FAFAF8] px-3 py-1.5 text-xs font-medium text-[#57534E] hover:text-[#1C1917] cursor-pointer"
           >
             หน้าแรก
-          </a>
+          </button>
         </div>
       </header>
 
@@ -114,7 +130,7 @@ export function ViewerPage({ roomId }: ViewerPageProps) {
               <button
                 key={key}
                 type="button"
-                onClick={() => setActiveTab(key)}
+                onClick={() => handleSelectTab(key)}
                 className={`py-2.5 text-sm border-b-2 -mb-px transition cursor-pointer ${
                   active
                     ? 'border-[#C2410C] text-[#1C1917] font-semibold'
@@ -165,7 +181,7 @@ export function ViewerPage({ roomId }: ViewerPageProps) {
               <button
                 key={key}
                 type="button"
-                onClick={() => setActiveTab(key)}
+                onClick={() => handleSelectTab(key)}
                 className={`relative flex flex-col items-center justify-center gap-0.5 py-2 text-[11px] font-medium transition cursor-pointer ${
                   active ? 'text-[#C2410C]' : 'text-[#78716C]'
                 }`}

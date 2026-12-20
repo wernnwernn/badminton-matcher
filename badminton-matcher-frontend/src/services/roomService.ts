@@ -113,11 +113,13 @@ export async function fetchRoomSnapshot(
     headers,
   });
   if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    const message = err.error || 'ไม่พบห้องนี้ ห้องถูกปิดแล้ว หรือหมดอายุแล้ว';
     if (res.status === 404) {
       removeHostRoom(roomId);
+      throw new RoomGoneError(message);
     }
-    const err = await res.json().catch(() => ({}));
-    throw new Error(err.error || 'ไม่พบห้องนี้ ห้องถูกปิดแล้ว หรือหมดอายุแล้ว');
+    throw new Error(message);
   }
   return (await res.json()) as RoomSnapshot;
 }
@@ -129,9 +131,13 @@ export function subscribeToRoom(
     onExpired: () => void;
     onClosed: () => void;
     onError: () => void;
-  }
+  },
+  hostToken?: string | null
 ): () => void {
-  const es = new EventSource(apiUrl(`/api/rooms/${encodeURIComponent(roomId)}/stream`));
+  const tokenQuery = hostToken ? `?token=${encodeURIComponent(hostToken)}` : '';
+  const es = new EventSource(
+    apiUrl(`/api/rooms/${encodeURIComponent(roomId)}/stream${tokenQuery}`)
+  );
 
   es.addEventListener('state', (event) => {
     try {

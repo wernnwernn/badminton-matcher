@@ -1,8 +1,9 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { ArrowLeft, Plus, Trash2, X } from 'lucide-react';
 import { SKILL_LABELS } from '../../constants/badmintonConstants';
 import { Player, SkillLevel } from '../../types/badminton';
 import { parseLineSignupText } from '../../utils/lineParser';
+import { lockBodyScroll } from '../../utils/browser';
 
 interface ReviewItem {
   id: string;
@@ -26,6 +27,18 @@ export function ImportPlayersModal({
   const [step, setStep] = useState<'paste' | 'review'>('paste');
   const [rawText, setRawText] = useState('');
   const [items, setItems] = useState<ReviewItem[]>([]);
+
+  useEffect(() => {
+    const unlock = lockBodyScroll();
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      unlock();
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [onClose]);
 
   const existingNames = new Set(
     existingPlayers.map((p) => p.name.trim().toLowerCase())
@@ -86,7 +99,7 @@ export function ImportPlayersModal({
       onClick={onClose}
     >
       <div
-        className="w-full sm:max-w-xl max-h-[92vh] flex flex-col bg-[#F5F5F0] border-t sm:border border-[#1C1917] overflow-hidden"
+        className="w-full sm:max-w-xl max-h-[92dvh] flex flex-col bg-[#F5F5F0] border-t sm:border border-[#1C1917] overflow-hidden"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-center justify-between border-b border-[#D6D3D1] px-6 py-4">
@@ -124,7 +137,7 @@ export function ImportPlayersModal({
 
         {step === 'paste' ? (
           <>
-            <div className="px-6 py-5 flex-1 overflow-y-auto space-y-3">
+            <div className="px-6 py-5 flex-1 overflow-y-auto overscroll-contain space-y-3">
               <p className="text-xs text-[#57534E] leading-relaxed">
                 วางข้อความลงชื่อจาก LINE ได้ทั้งข้อความ ระบบจะคัดชื่อคนออกมาให้ตรวจสอบและตั้งระดับมือก่อนเพิ่มจริง
               </p>
@@ -157,7 +170,7 @@ export function ImportPlayersModal({
           </>
         ) : (
           <>
-            <div className="px-6 py-4 flex-1 overflow-y-auto">
+            <div className="px-6 py-4 flex-1 overflow-y-auto overscroll-contain">
               {items.length === 0 ? (
                 <div className="py-10 text-center text-sm text-[#78716C]">
                   ไม่พบรายชื่อจากข้อความที่วาง กด &ldquo;เพิ่มแถวเอง&rdquo; หรือย้อนกลับไปแก้ไขข้อความได้

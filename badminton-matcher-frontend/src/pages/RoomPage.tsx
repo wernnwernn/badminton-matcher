@@ -1,6 +1,6 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { fetchRoomSnapshot } from '../services/roomService';
-import { getHostTokenForRoom } from '../services/storageService';
+import { getHostTokenForRoom, saveHostRoom } from '../services/storageService';
 import { RoomSnapshot } from '../types/badminton';
 import { HostPage } from './HostPage';
 import { ViewerPage } from './ViewerPage';
@@ -15,17 +15,36 @@ export function RoomPage({ roomId, onNavigate }: RoomPageProps) {
   const [hostToken, setHostToken] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
+  const handleRoomClosed = useCallback(() => {
+    onNavigate('/');
+  }, [onNavigate]);
+
   useEffect(() => {
     let active = true;
     setSnapshot(null);
     setError(null);
 
-    const storedToken = getHostTokenForRoom(roomId);
-    setHostToken(storedToken);
+    const params = new URLSearchParams(window.location.search);
+    const editTokenFromUrl = params.get('edit')?.trim() || null;
+    const effectiveToken = editTokenFromUrl || getHostTokenForRoom(roomId);
+    setHostToken(effectiveToken);
 
-    fetchRoomSnapshot(roomId, storedToken)
+    fetchRoomSnapshot(roomId, effectiveToken)
       .then((snap) => {
         if (!active) return;
+
+        if (snap.isHost && effectiveToken) {
+          saveHostRoom({
+            roomId: snap.roomId,
+            hostToken: effectiveToken,
+            sessionName: snap.state.sessionName,
+            expiresAt: snap.expiresAt,
+          });
+          if (editTokenFromUrl) {
+            window.history.replaceState({}, '', `/room/${snap.roomId}`);
+          }
+        }
+
         setSnapshot(snap);
       })
       .catch((err) => {
@@ -40,7 +59,7 @@ export function RoomPage({ roomId, onNavigate }: RoomPageProps) {
 
   if (error) {
     return (
-      <div className="min-h-screen bg-[#F5F5F0] flex items-center justify-center px-6">
+      <div className="min-h-[100dvh] bg-[#F5F5F0] flex items-center justify-center px-6">
         <div className="max-w-md w-full border-t border-b border-[#D6D3D1] py-10 space-y-4">
           <p className="text-[11px] uppercase tracking-[0.2em] text-[#C2410C] font-semibold">
             Room Unavailable · {roomId}
@@ -64,7 +83,7 @@ export function RoomPage({ roomId, onNavigate }: RoomPageProps) {
 
   if (!snapshot) {
     return (
-      <div className="min-h-screen bg-[#F5F5F0] flex items-center justify-center text-xs uppercase tracking-[0.2em] text-[#78716C]">
+      <div className="min-h-[100dvh] bg-[#F5F5F0] flex items-center justify-center text-xs uppercase tracking-[0.2em] text-[#78716C]">
         Loading room {roomId}...
       </div>
     );
@@ -73,14 +92,16 @@ export function RoomPage({ roomId, onNavigate }: RoomPageProps) {
   if (snapshot.isHost && hostToken) {
     return (
       <HostPage
+        key={snapshot.roomId}
         roomId={snapshot.roomId}
         hostToken={hostToken}
         initialState={snapshot.state}
+        initialUpdatedAt={snapshot.updatedAt}
         initialExpiresAt={snapshot.expiresAt}
-        onRoomClosed={() => onNavigate('/')}
+        onRoomClosed={handleRoomClosed}
       />
     );
   }
 
-  return <ViewerPage roomId={snapshot.roomId} />;
+  return <ViewerPage roomId={snapshot.roomId} onNavigate={onNavigate} />;
 }
